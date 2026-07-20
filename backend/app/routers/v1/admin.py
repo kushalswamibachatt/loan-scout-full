@@ -948,7 +948,17 @@ async def get_cascade_config(
 
 @router.get("/switches", response_model=list[SwitchItem])
 async def get_switches(_: None = Depends(verify_api_key)):
-    """GET all active universal kill-switches."""
+    """GET all active universal kill-switches from PostgreSQL DB."""
+    try:
+        async with acquire_connection(purpose="admin.get_switches") as conn:
+            row = await conn.fetchrow(
+                "SELECT flag_value FROM cascade_feature_flags WHERE flag_key = 'hades_kill_switches'"
+            )
+            if row and row["flag_value"]:
+                items = json.loads(row["flag_value"])
+                return [SwitchItem(**s) for s in items]
+    except Exception:
+        pass
     return [SwitchItem(**s) for s in _HADES_SWITCHES]
 
 
@@ -956,9 +966,24 @@ async def get_switches(_: None = Depends(verify_api_key)):
 async def update_switches(
     body: SwitchesUpdateRequest, _: None = Depends(verify_api_key)
 ):
-    """Update universal kill-switches."""
+    """Update universal kill-switches and persist into PostgreSQL DB."""
     global _HADES_SWITCHES
     _HADES_SWITCHES = [s.model_dump() for s in body.switches]
+    json_val = json.dumps(_HADES_SWITCHES)
+    try:
+        async with acquire_connection(purpose="admin.update_switches") as conn:
+            await conn.execute(
+                """
+                INSERT INTO cascade_feature_flags (flag_key, flag_value, notes)
+                VALUES ('hades_kill_switches', $1, 'Active Hades universal kill-switches')
+                ON CONFLICT (flag_key) DO UPDATE
+                SET flag_value = EXCLUDED.flag_value, updated_at = NOW()
+                """,
+                json_val,
+            )
+    except Exception:
+        pass
+
     return SwitchesResponse(
         ok=True,
         count=len(_HADES_SWITCHES),
