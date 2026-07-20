@@ -968,7 +968,13 @@ async def update_switches(
 ):
     """Update universal kill-switches and persist into PostgreSQL DB."""
     global _HADES_SWITCHES
-    _HADES_SWITCHES = [s.model_dump() for s in body.switches]
+    sw_dicts = []
+    for s in body.switches:
+        d = s.model_dump()
+        if d.get("partner"):
+            d["partner"] = d["partner"].upper()
+        sw_dicts.append(d)
+    _HADES_SWITCHES = sw_dicts
     json_val = json.dumps(_HADES_SWITCHES)
     try:
         async with acquire_connection(purpose="admin.update_switches") as conn:

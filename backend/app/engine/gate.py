@@ -42,14 +42,19 @@ def passes(
 ) -> bool:
     """True if ``partner``'s constituent is eligible under ``gate_spec`` and no active kill switch applies."""
     if switches:
+        partner_upper = (partner or "").upper()
         for s in switches:
-            if s.get("on", True) and s.get("partner") == partner:
-                s_lender = s.get("lender")
-                s_product = s.get("product")
-                s_prop = s.get("prop")
-                if (not s_lender or s_lender == lender) and \
-                   (not s_product or s_product == product) and \
-                   (not s_prop or s_prop == prop):
+            sw_partner = (s.get("partner") or "").upper()
+            if s.get("on", True) and sw_partner == partner_upper:
+                s_lender = (s.get("lender") or "").upper() if s.get("lender") else None
+                s_product = (s.get("product") or "").upper() if s.get("product") else None
+                s_prop = (s.get("prop") or "").upper() if s.get("prop") else None
+                cur_lender = (lender or "").upper() if lender else None
+                cur_product = (product or "").upper() if product else None
+                cur_prop = (prop or "").upper() if prop else None
+                if (not s_lender or s_lender == cur_lender) and \
+                   (not s_product or s_product == cur_product) and \
+                   (not s_prop or s_prop == cur_prop):
                     return False
 
     if not gate_spec:
