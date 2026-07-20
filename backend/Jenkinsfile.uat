@@ -1,0 +1,158 @@
+// ── CUSTOMIZE ON FORK: replace 'loan-scout' with your service name ──
+
+def stageTimings = [:]
+pipeline {
+    agent {
+        docker {
+            image 'public.ecr.aws/b3k9j3y8/bachatt/baseimage:v0.0.7'
+            alwaysPull true
+            args '-u root -v /var/run/docker.sock:/var/run/docker.sock'
+        }
+    }
+    parameters {
+        choice(name: 'is_deploy', choices: ['yes', 'no'], description: 'Deploy to EKS?')
+    }
+    environment {
+        AWS_REGION      = 'ap-south-1'
+        ECR_REPO        = '329599648756.dkr.ecr.ap-south-1.amazonaws.com/loan-scout'
+        AWS_ACCOUNT_ID  = '329599648756'
+        ROLLOUT_NAME    = 'loan-scout-uat'
+        NAMESPACE       = 'uat'
+    }
+    stages {
+        stage('Checkout Infra Manifests') {
+            steps {
+                script { stageTimings[env.STAGE_NAME] = System.currentTimeMillis() }
+                dir('infra') {
+                    git url: 'https://github.com/bachatt-app/infra-deployment.git',
+                        branch: 'main',
+                        credentialsId: 'f2ab425c-6ec0-4e45-93aa-f13b6525e180'
+                }
+            }
+            post { always { script {
+                if (stageTimings.containsKey(env.STAGE_NAME)) {
+                    def d = (System.currentTimeMillis() - stageTimings[env.STAGE_NAME]) / 1000
+                    echo ":white_check_mark: Stage '${env.STAGE_NAME}' completed in ${d} seconds."
+                }
+            }}}
+        }
+        stage('Build Tag') {
+            steps {
+                script {
+                    stageTimings[env.STAGE_NAME] = System.currentTimeMillis()
+                    sh '''#!/bin/bash
+                        set -euo pipefail
+                        set -x
+                        git config --global --add safe.directory "$WORKSPACE"
+                        SHORT_SHA=$(git rev-parse --short HEAD)
+                        TAG=$(date +'%Y%m%d-%H%M')-${SHORT_SHA}
+                        echo "TAG=$TAG" > build.env
+                    '''
+                }
+            }
+            post { always { script {
+                if (stageTimings.containsKey(env.STAGE_NAME)) {
+                    def d = (System.currentTimeMillis() - stageTimings[env.STAGE_NAME]) / 1000
+                    echo ":white_check_mark: Stage '${env.STAGE_NAME}' completed in ${d} seconds."
+                }
+            }}}
+        }
+        stage('Build & Push Docker Image') {
+            steps {
+                script {
+                    stageTimings[env.STAGE_NAME] = System.currentTimeMillis()
+                    sh '''#!/bin/bash
+                        set -euo pipefail
+                        set -x
+                        source build.env
+                        IMAGE="${ECR_REPO}:${TAG}"
+                        echo ">>> Building Docker image: $IMAGE"
+                        docker build -t "$IMAGE" .
+                        echo ">>> Logging into ECR"
+                        aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
+                        echo ">>> Pushing Docker image"
+                        docker push "$IMAGE"
+                    '''
+                }
+            }
+            post { always { script {
+                if (stageTimings.containsKey(env.STAGE_NAME)) {
+                    def d = (System.currentTimeMillis() - stageTimings[env.STAGE_NAME]) / 1000
+                    echo ":white_check_mark: Stage '${env.STAGE_NAME}' completed in ${d} seconds."
+                }
+            }}}
+        }
+        stage('Deploy to EKS') {
+            when { expression { params.is_deploy.toLowerCase() == 'yes' } }
+            steps {
+                script {
+                    stageTimings[env.STAGE_NAME] = System.currentTimeMillis()
+                    sh '''#!/bin/bash
+                        set -euo pipefail
+                        set -x
+                        echo ">>> Installing Helm"
+                        curl -sSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+                        helm version
+                        source build.env
+                        aws eks update-kubeconfig --region "$AWS_REGION" --name bachatt-prod
+                        cd "$WORKSPACE/infra/Helm_chart/chart"
+
+                        VALUES_FILE="$WORKSPACE/infra/loan-scout/uat/values-uat.yaml"
+                        if [ ! -f "$VALUES_FILE" ]; then
+                          echo "Values file not found: $VALUES_FILE"
+                          exit 1
+                        fi
+
+                        RELEASE_NAME="loan-scout-uat"
+                        echo ">>> Deleting secret (will be recreated by Helm/Secrets Store)"
+                        kubectl delete secret loan-scout-secrets-uat -n uat --ignore-not-found=true || true
+                        echo ">>> Deploying with Helm release ${RELEASE_NAME} using $VALUES_FILE"
+                        helm upgrade --install "${RELEASE_NAME}" . \
+                          --namespace uat \
+                          -f values.yaml \
+                          -f "$VALUES_FILE" \
+                          --set container.image.tag="$TAG"
+                    '''
+                }
+            }
+            post { always { script {
+                if (stageTimings.containsKey(env.STAGE_NAME)) {
+                    def d = (System.currentTimeMillis() - stageTimings[env.STAGE_NAME]) / 1000
+                    echo ":white_check_mark: Stage '${env.STAGE_NAME}' completed in ${d} seconds."
+                }
+            }}}
+        }
+        stage('Verify EKS Deployment') {
+            when { expression { params.is_deploy.toLowerCase() == 'yes' } }
+            steps {
+                script {
+                    stageTimings[env.STAGE_NAME] = System.currentTimeMillis()
+                    sh '''#!/bin/bash
+                        set -euo pipefail
+                        set -x
+                        echo ">>> Waiting for rollout '${ROLLOUT_NAME}' in namespace '${NAMESPACE}' to become Healthy..."
+                        kubectl wait \
+                          --for=jsonpath='{.status.phase}'=Healthy \
+                          rollout/${ROLLOUT_NAME} \
+                          -n ${NAMESPACE} \
+                          --timeout=7m
+                        echo ":white_check_mark: Rollout completed successfully."
+                    '''
+                }
+            }
+            post { always { script {
+                if (stageTimings.containsKey(env.STAGE_NAME)) {
+                    def d = (System.currentTimeMillis() - stageTimings[env.STAGE_NAME]) / 1000
+                    echo ":white_check_mark: Stage '${env.STAGE_NAME}' completed in ${d} seconds."
+                }
+            }}}
+        }
+    }
+
+    post {
+        always {
+            cleanWs()
+            echo "✅ Pipeline execution complete"
+        }
+    }
+}

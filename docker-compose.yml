@@ -1,0 +1,60 @@
+version: "3.8"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: loan-scout-db
+    environment:
+      POSTGRES_DB: loan_scout
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgrespassword
+    ports:
+      - "5544:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backend/scripts/init_schema.sql:/docker-entrypoint-initdb.d/01_init.sql
+      - ./backend/scripts/seed_dev_config.sql:/docker-entrypoint-initdb.d/02_seed.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d loan_scout"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: loan-scout-backend
+    ports:
+      - "8000:8000"
+    environment:
+      SERVICE_NAME: loan-scout
+      ENVIRONMENT: local
+      LOG_LEVEL: INFO
+      LOG_JSON: "true"
+      API_KEY: dev-key-change-me
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: loan_scout
+      DB_USER: postgres
+      DB_PASSWORD: postgrespassword
+      DB_SCHEMA: public
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: loan-scout-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      LOAN_SCOUT_BASE_URL: http://backend:8000/loan-scout/api/v1
+      LOAN_SCOUT_API_KEY: dev-key-change-me
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:

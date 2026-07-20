@@ -1,0 +1,1128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Python Base Repo — Architecture</title>
+  <style>
+:root {
+  --bg: #ffffff;
+  --fg: #1a1a2e;
+  --muted: #5c6370;
+  --border: #e1e4e8;
+  --code-bg: #f6f8fa;
+  --pre-bg: #f6f8fa;
+  --link: #0969da;
+  --accent: #eef2ff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --fg: #e6edf3;
+    --muted: #8b949e;
+    --border: #30363d;
+    --code-bg: #161b22;
+    --pre-bg: #161b22;
+    --link: #58a6ff;
+    --accent: #1c2128;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  line-height: 1.6;
+  color: var(--fg);
+  background: var(--bg);
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 4rem;
+}
+h1, h2, h3, h4 { line-height: 1.25; margin-top: 1.5em; margin-bottom: 0.5em; }
+h1 { font-size: 2rem; border-bottom: 2px solid var(--border); padding-bottom: 0.3em; }
+h2 { font-size: 1.5rem; border-bottom: 1px solid var(--border); padding-bottom: 0.25em; }
+h3 { font-size: 1.2rem; }
+p, ul, ol { margin: 0.75em 0; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9em;
+  background: var(--code-bg);
+  padding: 0.15em 0.35em;
+  border-radius: 4px;
+}
+pre:not(.mermaid) {
+  background: var(--pre-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1rem;
+  overflow-x: auto;
+  line-height: 1.45;
+}
+pre code { background: none; padding: 0; font-size: 0.85em; }
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 1em 0;
+  font-size: 0.92em;
+  display: block;
+  overflow-x: auto;
+}
+th, td {
+  border: 1px solid var(--border);
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+}
+th { background: var(--accent); font-weight: 600; }
+tr:nth-child(even) td { background: var(--accent); }
+hr { border: none; border-top: 1px solid var(--border); margin: 2rem 0; }
+.header-meta { color: var(--muted); font-size: 0.9em; margin-bottom: 2rem; }
+pre.mermaid,
+.mermaid {
+  background: var(--accent);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1.25rem;
+  margin: 1.5em 0;
+  overflow-x: auto;
+  text-align: center;
+}
+pre.mermaid {
+  white-space: pre-wrap;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+</style>
+</head>
+<body>
+  <p class="header-meta">Generated from ARCHITECTURE.md · Python Base Repo</p>
+  <h1>Architecture — Python Base Repo</h1>
+<p>Organizational template for new FastAPI microservices.</p>
+<p>This document describes the directory structure, request/event flow, layer rules, and <strong>production hardening</strong> conventions. It supersedes ad-hoc patterns from <code>partner-recommender</code> while keeping org-compatible deploy practices (Jenkins, New Relic, <code>X-Api-Key</code> auth).</p>
+<hr />
+<h2>1. Goals</h2>
+<table>
+<thead>
+<tr>
+<th>Goal</th>
+<th>How this template addresses it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Familiar layering for Java devs</td>
+<td>Controller → Service → Repository, same as Spring MVC</td>
+</tr>
+<tr>
+<td>Multiple integrations</td>
+<td>PostgreSQL, BigQuery, Kafka consumer + producer, REST</td>
+</tr>
+<tr>
+<td>Safe to grow</td>
+<td>One repo/service module per domain — not a 1900-line god file</td>
+</tr>
+<tr>
+<td>Ops-ready</td>
+<td>Lifespan hooks, liveness/readiness probes, pool observability, Dockerfile, Jenkins templates, <code>.env.example</code></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>2. Directory structure</h2>
+<pre><code>python-base-repo/                 # Rename to loan-scout when forked
+│
+├── app/                          # Single Python package
+│   ├── main.py                   # Entrypoint + lifespan (SpringApplication.run)
+│   ├── config.py                 # Pydantic Settings (application.yml)
+│   ├── dependencies.py           # FastAPI DI wiring (@Autowired equivalent)
+│   ├── logging_config.py         # JSON/local formatters, level overrides, startup banner
+│   ├── logging_context.py        # MDC-style request_id (contextvars)
+│   ├── logging_sanitize.py       # Redact secrets from log fields
+│   ├── exceptions.py             # Domain errors (NotFoundError, etc.) — no HTTP in services
+│   ├── http_errors.py              # Global exception handlers + error JSON builder
+│   ├── middleware/
+│   │   ├── request_logging.py    # HTTP access logs, slow requests, probe suppression
+│   │   └── request_timeout.py    # asyncio.wait_for per-request timeout (504)
+│   │
+│   ├── routers/v1/               # @RestController — HTTP only, no business logic
+│   │   ├── health.py
+│   │   └── items.py
+│   │
+│   ├── services/                 # @Service — business rules &amp; orchestration
+│   │   ├── health_service.py
+│   │   ├── item_event_service.py
+│   │   └── item_service.py
+│   │
+│   ├── repositories/             # @Repository — SQL/data access only
+│   │   ├── base.py
+│   │   └── item_repository.py
+│   │
+│   ├── models/                   # Domain / DB records (@Entity equivalent)
+│   │   └── item.py
+│   │
+│   ├── schemas/                  # Pydantic DTOs (request/response validation)
+│   │   ├── errors.py
+│   │   ├── health.py
+│   │   ├── item_event.py
+│   │   └── item.py
+│   │
+│   ├── clients/                  # External system connections
+│   │   ├── database.py           # asyncpg pool + observability
+│   │   ├── bigquery.py
+│   │   └── kafka_producer.py
+│   │
+│   └── workers/                  # @KafkaListener — background consumers
+│       └── example_consumer.py
+│
+├── scripts/                      # Hand-written SQL migrations
+│   └── init_schema.sql
+├── migrations/                   # Alembic placeholder (optional upgrade path)
+├── tests/
+├── Dockerfile
+├── requirements.txt
+├── .env.example
+├── Jenkinsfile                   # Prod deploy template (customize loan-scout)
+├── jenkinsfile.qa
+├── Jenkinsfile.uat
+├── newrelic.ini
+├── README.md
+├── ARCHITECTURE.md
+</code></pre>
+<p>The <code>items</code> module is an <strong>example domain</strong> — delete and replace with your service's real domain.</p>
+<hr />
+<h2>3. Spring Boot → Python mapping</h2>
+<pre class="mermaid">
+flowchart TB
+    subgraph HTTP["REST request flow"]
+        R[routers/v1] --> S[services]
+        S --> REPO[repositories]
+        REPO --> PG[(PostgreSQL)]
+        S --> BQ[clients/bigquery]
+        S --> KP[clients/kafka_producer]
+        KP --> KT{{Kafka topic}}
+    end
+
+    subgraph Events["Event flow"]
+        KT --> W[workers/example_consumer]
+        W --> IES[services/item_event_service]
+        IES --> REPO2[repositories]
+        REPO2 --> PG
+    end
+
+    subgraph Boot["Startup / Shutdown"]
+        M[main.py lifespan] --> PG
+        M --> BQ
+        M --> KP
+        M --> W
+    end
+</pre>
+
+<table>
+<thead>
+<tr>
+<th>Spring Boot</th>
+<th>This template</th>
+<th>Responsibility</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>@RestController</code></td>
+<td><code>routers/v1/</code></td>
+<td>Routing, status codes, delegate to service</td>
+</tr>
+<tr>
+<td><code>@Service</code></td>
+<td><code>services/</code></td>
+<td>Business logic, multi-system orchestration</td>
+</tr>
+<tr>
+<td><code>@Repository</code></td>
+<td><code>repositories/</code></td>
+<td>SQL queries, no business rules</td>
+</tr>
+<tr>
+<td><code>@Entity</code></td>
+<td><code>models/</code></td>
+<td>Internal domain/DB record types</td>
+</tr>
+<tr>
+<td>DTO / <code>@Valid</code></td>
+<td><code>schemas/</code></td>
+<td>Wire-format validation (Pydantic)</td>
+</tr>
+<tr>
+<td><code>@KafkaListener</code></td>
+<td><code>workers/</code></td>
+<td>Long-running async message loops</td>
+</tr>
+<tr>
+<td>KafkaTemplate</td>
+<td><code>clients/kafka_producer.py</code></td>
+<td>Outbound events</td>
+</tr>
+<tr>
+<td><code>application.yml</code></td>
+<td><code>config.py</code> (Pydantic Settings)</td>
+<td>Typed, validated configuration</td>
+</tr>
+<tr>
+<td><code>@PostConstruct</code> / <code>@PreDestroy</code></td>
+<td><code>main.py</code> lifespan</td>
+<td>Start/stop pools, clients, workers</td>
+</tr>
+<tr>
+<td><code>@Autowired</code></td>
+<td><code>dependencies.py</code> + <code>Depends()</code></td>
+<td>Inject services into route handlers</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>4. Request lifecycle (REST)</h2>
+<ol>
+<li><strong>Router</strong> (<code>routers/v1/items.py</code>) receives HTTP request, validates body via Pydantic <code>schemas/</code>, checks <code>X-Api-Key</code>.</li>
+<li><strong>Dependency injection</strong> (<code>dependencies.py</code>) acquires a DB connection via <code>acquire_connection(purpose="http_request")</code> and constructs <code>ItemService(ItemRepository(conn))</code>.</li>
+<li><strong>Service</strong> (<code>services/item_service.py</code>) applies business rules, calls repository, optionally publishes to Kafka.</li>
+<li><strong>Repository</strong> (<code>repositories/item_repository.py</code>) runs parameterized SQL via asyncpg.</li>
+<li><strong>Response</strong> is serialized from <code>schemas/ItemResponse</code> back to JSON.</li>
+</ol>
+<p>Routes stay thin — if a handler grows beyond ~15 lines of logic, move it to a service.</p>
+<hr />
+<h2>5. Event lifecycle (Kafka)</h2>
+<ol>
+<li><strong>Producer</strong> — <code>ItemService.create_item()</code> publishes <code>item_created</code> via <code>clients/kafka_producer.py</code> after a successful DB write.</li>
+<li><strong>Consumer</strong> — <code>workers/example_consumer.py</code> runs N concurrent <code>aiokafka</code> loops (mirrors <code>@KafkaListener(concurrency=N)</code>).</li>
+<li><strong>Service delegation</strong> — consumer calls <code>ItemEventService.process_event()</code> via <code>acquire_connection()</code> — no business logic in the worker (layer rule).</li>
+<li><strong>Retries</strong> — transient failures (<code>ItemEventProcessingError</code>, unexpected errors) retry up to <code>KAFKA_CONSUMER_MAX_RETRIES</code> with linear backoff; poison messages commit-to-skip.</li>
+<li><strong>Correlation</strong> — <code>x-request-id</code> header propagated into MDC; same <code>request_id</code> on all service/DB logs for the message.</li>
+<li><strong>Shutdown</strong> — <code>consumer.stop()</code> unblocks the poll loop; workers awaited up to <code>KAFKA_CONSUMER_SHUTDOWN_TIMEOUT_SECS</code> before cancel.</li>
+<li><strong>Startup</strong> — consumers run in <code>main.py</code> lifespan (same pod). For high-throughput topics, split to a separate deployment with the same codebase and a different entrypoint.</li>
+</ol>
+<h3>Consumer error policy</h3>
+<table>
+<thead>
+<tr>
+<th>Failure type</th>
+<th>Example</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Invalid JSON</strong></td>
+<td>Malformed message bytes</td>
+<td>Log <code>kafka.message.invalid_json</code>, commit skip</td>
+</tr>
+<tr>
+<td><strong>Validation</strong></td>
+<td>Unknown event, bad schema</td>
+<td>Log <code>kafka.message.invalid_event</code>, commit skip</td>
+</tr>
+<tr>
+<td><strong>Transient</strong></td>
+<td>Item not found yet in DB</td>
+<td>Retry with backoff, then <code>kafka.message.failed_permanent</code></td>
+</tr>
+<tr>
+<td><strong>Success</strong></td>
+<td>Event verified</td>
+<td>Log <code>kafka.message.processed</code>, commit offset</td>
+</tr>
+</tbody>
+</table>
+<h3>Kafka configuration</h3>
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>KAFKA_CONSUMER_MAX_RETRIES</code></td>
+<td>3</td>
+<td>Max processing attempts per message</td>
+</tr>
+<tr>
+<td><code>KAFKA_CONSUMER_RETRY_BACKOFF_MS</code></td>
+<td>500</td>
+<td>Linear backoff multiplier per attempt</td>
+</tr>
+<tr>
+<td><code>KAFKA_CONSUMER_SHUTDOWN_TIMEOUT_SECS</code></td>
+<td>30</td>
+<td>Graceful worker shutdown wait</td>
+</tr>
+</tbody>
+</table>
+<h3>Structured Kafka log events</h3>
+<table>
+<thead>
+<tr>
+<th><code>event</code></th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>kafka.message.received</code></td>
+<td>Message parsed</td>
+</tr>
+<tr>
+<td><code>kafka.message.processed</code></td>
+<td>Service succeeded</td>
+</tr>
+<tr>
+<td><code>kafka.message.retry</code></td>
+<td>Transient failure, retrying</td>
+</tr>
+<tr>
+<td><code>kafka.message.invalid_json</code></td>
+<td>Poison — bad bytes</td>
+</tr>
+<tr>
+<td><code>kafka.message.invalid_event</code></td>
+<td>Poison — bad schema/type</td>
+</tr>
+<tr>
+<td><code>kafka.message.failed_permanent</code></td>
+<td>Retries exhausted — committed skip</td>
+</tr>
+<tr>
+<td><code>kafka.item_event.verified</code></td>
+<td>Business handler confirmed item</td>
+</tr>
+<tr>
+<td><code>kafka.consumer.shutdown_started</code> / <code>.shutdown_complete</code></td>
+<td>Lifespan shutdown</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>6. Improvements over <code>partner-recommender</code></h2>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>partner-recommender today</th>
+<th>python-base-repo (this template)</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Split root packages: <code>api/</code> + <code>config/</code></td>
+<td>Single <code>app/</code> package</td>
+<td>Simpler imports, one deployable unit, matches FastAPI conventions</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>config/app_config.py</code> with raw <code>os.getenv</code></td>
+<td><code>app/config.py</code> with <strong>Pydantic Settings</strong></td>
+<td>Types, defaults, and validation at startup; secrets via <code>SecretStr</code></td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>api/routes/</code></td>
+<td><code>app/routers/v1/</code></td>
+<td>Aligns with FastAPI docs; explicit API versioning folder</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>api/models/</code> = Pydantic DTOs only</td>
+<td><strong><code>models/</code></strong> (domain) + <strong><code>schemas/</code></strong> (DTOs)</td>
+<td>Clear separation: internal records vs wire format</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Monolithic <code>api/db/repository.py</code> (~1900 lines)</td>
+<td><strong><code>repositories/</code></strong> per aggregate</td>
+<td>Easier review, testing, and ownership as the service grows</td>
+</tr>
+<tr>
+<td>6</td>
+<td>Routes import <code>database</code>, <code>redis_cache</code> directly</td>
+<td><strong><code>dependencies.py</code></strong> + <code>Depends()</code></td>
+<td>Testable, explicit injection; routes don't reach into globals</td>
+</tr>
+<tr>
+<td>7</td>
+<td>Kafka consumer under <code>services/consumers/</code></td>
+<td><strong><code>workers/</code></strong> top-level</td>
+<td>Makes async/event-driven code visually distinct from business services</td>
+</tr>
+<tr>
+<td>8</td>
+<td>No Kafka producer in PR</td>
+<td><strong><code>clients/kafka_producer.py</code></strong></td>
+<td>Complete event in/out pattern out of the box</td>
+</tr>
+<tr>
+<td>9</td>
+<td>Business logic sometimes in routes (e.g. cache keys in <code>recommendations_v2.py</code>)</td>
+<td>Routes delegate entirely to services</td>
+<td>Controllers stay thin like Spring <code>@RestController</code></td>
+</tr>
+<tr>
+<td>10</td>
+<td>SQL scripts in <code>scripts/</code> only</td>
+<td><code>scripts/</code> + <strong><code>migrations/</code></strong> Alembic stub</td>
+<td>Documents the upgrade path to auto-migrations when needed</td>
+</tr>
+<tr>
+<td>11</td>
+<td>Pool init logs host/db only; no runtime stats</td>
+<td><strong>Production pool observability</strong> — stats, acquire tracking, readiness probes</td>
+<td>Ops can see min/max/in-use, alert on saturation and acquire timeouts</td>
+</tr>
+</tbody>
+</table>
+<h3>What we kept from partner-recommender (proven patterns)</h3>
+<ul>
+<li><strong>FastAPI + asyncpg</strong> — async Postgres without ORM overhead; full SQL control.</li>
+<li><strong>Lifespan hooks</strong> in <code>main.py</code> — same startup/shutdown ordering pattern.</li>
+<li><strong>aiokafka</strong> consumers as background asyncio tasks in the same process.</li>
+<li><strong>BigQuery</strong> via sync SDK wrapped in <code>asyncio.to_thread()</code>.</li>
+<li><strong>API key auth</strong> header check (compatible with existing BRE services).</li>
+<li><strong>Gunicorn + Uvicorn workers</strong> in Dockerfile.</li>
+</ul>
+<hr />
+<h2>7. Layer rules (enforce in code review)</h2>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>May call</th>
+<th>Must not</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>routers/</code></td>
+<td><code>services/</code>, <code>schemas/</code>, <code>dependencies/</code></td>
+<td>SQL, Kafka, BQ directly</td>
+</tr>
+<tr>
+<td><code>services/</code></td>
+<td><code>repositories/</code>, <code>clients/</code>, <code>models/</code>, <code>schemas/</code></td>
+<td>HTTP concerns; raise <code>AppError</code> subclasses, not <code>HTTPException</code></td>
+</tr>
+<tr>
+<td><code>repositories/</code></td>
+<td><code>models/</code>, DB connection</td>
+<td>Business rules, HTTP, Kafka</td>
+</tr>
+<tr>
+<td><code>clients/</code></td>
+<td>External APIs only</td>
+<td>Business rules</td>
+</tr>
+<tr>
+<td><code>workers/</code></td>
+<td><code>services/</code></td>
+<td>HTTP, raw SQL (go through service → repo)</td>
+</tr>
+</tbody>
+</table>
+<p>Workers must call services (e.g. <code>ItemEventService</code>), never repositories or SQL directly.</p>
+<hr />
+<h2>8. Adding a new feature (checklist)</h2>
+<p>Example: add a <code>orders</code> domain.</p>
+<ol>
+<li><code>scripts/</code> — add migration SQL (or Alembic revision).</li>
+<li><code>models/order.py</code> — domain record dataclass.</li>
+<li><code>schemas/order.py</code> — <code>OrderCreate</code>, <code>OrderResponse</code>.</li>
+<li><code>repositories/order_repository.py</code> — SQL only.</li>
+<li><code>services/order_service.py</code> — business logic.</li>
+<li><code>routers/v1/orders.py</code> — HTTP endpoints.</li>
+<li>Register router in <code>main.py</code>.</li>
+<li>Optional: <code>workers/order_consumer.py</code> if event-driven.</li>
+<li>Tests: <code>tests/test_order_service.py</code>, integration test for router.</li>
+</ol>
+<hr />
+<h2>9. Local development tips</h2>
+<ul>
+<li>Leave <code>KAFKA_BOOTSTRAP_SERVERS</code> empty to skip Kafka consumer/producer locally.</li>
+<li>Leave <code>GCP_PROJECT_ID</code> empty to skip BigQuery (readiness shows <code>bq: skipped</code> — expected).</li>
+<li>Use <code>uvicorn app.main:app --reload</code> for hot reload; use Docker/gunicorn to mirror production.</li>
+</ul>
+<hr />
+<h2>10. Health endpoints — liveness / readiness split</h2>
+<p>Orchestrated by <code>app/services/health_service.py</code> with typed responses in <code>app/schemas/health.py</code>. Routers stay thin.</p>
+<h3>Endpoints</h3>
+<table>
+<thead>
+<tr>
+<th>Endpoint</th>
+<th>K8s probe</th>
+<th>HTTP when unhealthy</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /livenessProbe</code></td>
+<td><strong>livenessProbe</strong></td>
+<td>always 200</td>
+<td>Process is alive — no external deps</td>
+</tr>
+<tr>
+<td><code>GET /readinessProbe</code></td>
+<td><strong>readinessProbe</strong></td>
+<td><strong>503</strong></td>
+<td>Can accept traffic — checks all deps</td>
+</tr>
+</tbody>
+</table>
+<h3>Dependency rules</h3>
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Required?</th>
+<th><code>ok</code></th>
+<th><code>skipped</code></th>
+<th><code>error</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>db</strong></td>
+<td>Always</td>
+<td>Pool reachable, <code>SELECT 1</code> works</td>
+<td>—</td>
+<td>Not ready</td>
+</tr>
+<tr>
+<td><strong>bq</strong></td>
+<td>Only if <code>GCP_PROJECT_ID</code> set</td>
+<td>BQ query works</td>
+<td>BQ not configured</td>
+<td>Not ready (when configured)</td>
+</tr>
+<tr>
+<td><strong>kafka_producer</strong></td>
+<td>Only if <code>KAFKA_BOOTSTRAP_SERVERS</code> set</td>
+<td>Producer started</td>
+<td>Kafka not configured</td>
+<td>Not ready (when configured)</td>
+</tr>
+</tbody>
+</table>
+<p>Each check returns: <code>status</code>, <code>required</code>, <code>healthy</code>, <code>details</code> (pool stats, project id, etc.).</p>
+<h3>Example readiness response</h3>
+<pre><code class="language-json">{
+  &quot;status&quot;: &quot;ok&quot;,
+  &quot;ready&quot;: true,
+  &quot;service&quot;: &quot;loan-scout&quot;,
+  &quot;environment&quot;: &quot;prod&quot;,
+  &quot;checks&quot;: {
+    &quot;db&quot;: {
+      &quot;status&quot;: &quot;ok&quot;,
+      &quot;required&quot;: true,
+      &quot;healthy&quot;: true,
+      &quot;details&quot;: {&quot;host&quot;: &quot;postgres.internal&quot;, &quot;db&quot;: &quot;loan_scout_db&quot;, &quot;pool&quot;: {&quot;min_size&quot;: 2, &quot;max_size&quot;: 10, &quot;in_use&quot;: 2}}
+    },
+    &quot;bq&quot;: {
+      &quot;status&quot;: &quot;skipped&quot;,
+      &quot;required&quot;: false,
+      &quot;healthy&quot;: true,
+      &quot;details&quot;: {&quot;reason&quot;: &quot;GCP_PROJECT_ID not set&quot;}
+    }
+  }
+}
+</code></pre>
+<h3>Kubernetes probes</h3>
+<pre><code class="language-yaml">livenessProbe:
+  httpGet:
+    path: /livenessProbe
+    port: 8000
+  initialDelaySeconds: 10
+  periodSeconds: 10
+
+readinessProbe:
+  httpGet:
+    path: /readinessProbe
+    port: 8000
+  initialDelaySeconds: 5
+  periodSeconds: 5
+  failureThreshold: 3
+</code></pre>
+<p>Liveness and readiness paths are excluded from HTTP access logging (<code>LOG_HTTP_EXCLUDE_PATHS</code>).</p>
+<hr />
+<h2>11. Database pool — production observability</h2>
+<p>Implemented in <code>app/clients/database.py</code>. All DB access goes through <code>acquire_connection(purpose=...)</code> — never raw <code>pool.acquire()</code> in routes or services.</p>
+<h3>Lifecycle</h3>
+<table>
+<thead>
+<tr>
+<th>Phase</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Startup</strong></td>
+<td><code>init_pool()</code> creates asyncpg pool; logs <code>db_pool.initialized</code> with min/max/size/idle/in_use; starts periodic stats monitor</td>
+</tr>
+<tr>
+<td><strong>Running</strong></td>
+<td>Each acquire tracked; slow acquires, saturation, and timeouts logged with structured <code>event</code> field</td>
+</tr>
+<tr>
+<td><strong>Shutdown</strong></td>
+<td><code>close_pool()</code> stops monitor, logs final stats via <code>db_pool.closed</code>, closes pool</td>
+</tr>
+</tbody>
+</table>
+<h3>Configuration (<code>app/config.py</code> / <code>.env.example</code>)</h3>
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>DB_POOL_MIN_SIZE</code></td>
+<td>2</td>
+<td>Minimum connections kept open</td>
+</tr>
+<tr>
+<td><code>DB_POOL_MAX_SIZE</code></td>
+<td>10</td>
+<td>Maximum connections</td>
+</tr>
+<tr>
+<td><code>DB_POOL_ACQUIRE_TIMEOUT_SECS</code></td>
+<td>5</td>
+<td>Max wait for a free connection</td>
+</tr>
+<tr>
+<td><code>DB_COMMAND_TIMEOUT_SECS</code></td>
+<td>30</td>
+<td>Per-query timeout</td>
+</tr>
+<tr>
+<td><code>DB_POOL_SATURATION_WARN_PCT</code></td>
+<td>80</td>
+<td>Warn when in-use exceeds this % of max</td>
+</tr>
+<tr>
+<td><code>DB_POOL_SLOW_ACQUIRE_MS</code></td>
+<td>250</td>
+<td>Warn when acquire wait exceeds this</td>
+</tr>
+<tr>
+<td><code>DB_POOL_STATS_LOG_INTERVAL_SECS</code></td>
+<td>60</td>
+<td>Periodic stats log interval (0 = disabled)</td>
+</tr>
+</tbody>
+</table>
+<p>Startup validates <code>DB_POOL_MIN_SIZE &lt;= DB_POOL_MAX_SIZE</code>.</p>
+<p>Pool stats are exposed via readiness at <code>checks.db.details.pool</code>. See <strong>§10</strong> for probe routing.</p>
+<h3>Structured log events (for alerting)</h3>
+<p>In non-local environments (<code>ENVIRONMENT != local</code>), logs are JSON via <code>app/logging_config.py</code>.</p>
+<table>
+<thead>
+<tr>
+<th><code>event</code></th>
+<th>Level</th>
+<th>Alert when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>db_pool.initialized</code></td>
+<td>INFO</td>
+<td>Startup confirmation</td>
+</tr>
+<tr>
+<td><code>db_pool.stats</code></td>
+<td>INFO</td>
+<td>Periodic heartbeat (default every 60s)</td>
+</tr>
+<tr>
+<td><code>db_pool.saturated</code></td>
+<td>WARN</td>
+<td>All connections in use</td>
+</tr>
+<tr>
+<td><code>db_pool.high_utilization</code></td>
+<td>WARN</td>
+<td>In-use ≥ saturation warn %</td>
+</tr>
+<tr>
+<td><code>db_pool.slow_acquire</code></td>
+<td>WARN</td>
+<td>Acquire wait exceeded threshold</td>
+</tr>
+<tr>
+<td><code>db_pool.acquire_timeout</code></td>
+<td>ERROR</td>
+<td>Pool exhausted — requests timing out</td>
+</tr>
+<tr>
+<td><code>db_pool.acquire_error</code></td>
+<td>ERROR</td>
+<td>Unexpected acquire failure</td>
+</tr>
+<tr>
+<td><code>db_pool.ping_failed</code></td>
+<td>ERROR</td>
+<td>DB unreachable</td>
+</tr>
+<tr>
+<td><code>db_pool.closed</code></td>
+<td>INFO</td>
+<td>Shutdown with final stats</td>
+</tr>
+</tbody>
+</table>
+<p>Example log-based alerts:</p>
+<ul>
+<li><code>event:db_pool.acquire_timeout</code> count &gt; 0 in 5 min → page on-call</li>
+<li><code>event:db_pool.saturated</code> count &gt; 0 in 5 min → warn</li>
+<li>Readiness probe HTTP 503 or <code>checks.db.details.pool.utilization_pct &gt; 80</code></li>
+</ul>
+<p>Example Kubernetes probes — see <strong>§10</strong>.</p>
+<hr />
+<h2>12. Logging — production observability</h2>
+<p>Spring Boot analog: SLF4J per-class loggers + MDC + JSON appenders in prod.</p>
+<h3>Formats</h3>
+<table>
+<thead>
+<tr>
+<th>Environment</th>
+<th>Output</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>local</code></td>
+<td>Human-readable: <code>2026-07-02 12:00:00 INFO [app.services.item_service] [req=abc-123] Item created</code></td>
+</tr>
+<tr>
+<td>non-local</td>
+<td>JSON to stdout (one object per line) for Grafana/Loki/Datadog</td>
+</tr>
+</tbody>
+</table>
+<h3>Correlation (MDC)</h3>
+<p><code>app/logging_context.py</code> uses <strong>contextvars</strong> — once set at HTTP/Kafka entry, every log line in that context gets:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>HTTP</th>
+<th>Kafka</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>request_id</code></td>
+<td><code>X-Request-Id</code> header, or generated UUID</td>
+<td><code>x-request-id</code> header, or <code>kafka-{topic}-{partition}-{offset}</code></td>
+</tr>
+<tr>
+<td><code>correlation_source</code></td>
+<td><code>http</code></td>
+<td><code>kafka</code></td>
+</tr>
+</tbody>
+</table>
+<p>Response echoes <code>X-Request-Id</code> so clients can correlate.</p>
+<h3>Structured <code>event</code> field</h3>
+<table>
+<thead>
+<tr>
+<th>Event</th>
+<th>Level</th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>service.startup</code></td>
+<td>INFO</td>
+<td>Boot banner with safe config summary</td>
+</tr>
+<tr>
+<td><code>service.started</code> / <code>service.stopped</code></td>
+<td>INFO</td>
+<td>Lifespan</td>
+</tr>
+<tr>
+<td><code>http.request.started</code></td>
+<td>INFO</td>
+<td>Request enters (skipped for probe paths)</td>
+</tr>
+<tr>
+<td><code>http.request.completed</code></td>
+<td>INFO</td>
+<td>Request finished</td>
+</tr>
+<tr>
+<td><code>http.request.slow</code></td>
+<td>WARN</td>
+<td>Handler exceeded <code>LOG_SLOW_REQUEST_MS</code></td>
+</tr>
+<tr>
+<td><code>http.request.unhandled_exception</code></td>
+<td>ERROR</td>
+<td>Unhandled 500 — includes <code>request_id</code></td>
+</tr>
+<tr>
+<td><code>db.query.slow</code></td>
+<td>WARN</td>
+<td>SQL exceeded <code>LOG_SLOW_QUERY_MS</code></td>
+</tr>
+<tr>
+<td><code>db_pool.*</code></td>
+<td>varies</td>
+<td>Pool lifecycle (see §11)</td>
+</tr>
+<tr>
+<td><code>kafka.message.received</code> / <code>.processed</code> / <code>.failed</code></td>
+<td>INFO/ERROR</td>
+<td>Consumer journey</td>
+</tr>
+</tbody>
+</table>
+<h3>Configuration</h3>
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>LOG_LEVEL</code></td>
+<td><code>INFO</code></td>
+<td>Root log level</td>
+</tr>
+<tr>
+<td><code>LOG_LEVEL_OVERRIDES</code></td>
+<td><code>{}</code></td>
+<td>JSON map, e.g. <code>{"uvicorn.access":"WARNING"}</code></td>
+</tr>
+<tr>
+<td><code>LOG_INCLUDE_CALLER</code></td>
+<td><code>false</code></td>
+<td>Add <code>source.file/line/function</code> to JSON</td>
+</tr>
+<tr>
+<td><code>LOG_SLOW_REQUEST_MS</code></td>
+<td><code>1000</code></td>
+<td>Slow HTTP handler threshold</td>
+</tr>
+<tr>
+<td><code>LOG_SLOW_QUERY_MS</code></td>
+<td><code>500</code></td>
+<td>Slow SQL threshold</td>
+</tr>
+<tr>
+<td><code>LOG_HTTP_EXCLUDE_PATHS</code></td>
+<td><code>/livenessProbe,...</code></td>
+<td>Skip access logs for K8s probes</td>
+</tr>
+<tr>
+<td><code>REQUEST_ID_HEADER</code></td>
+<td><code>X-Request-Id</code></td>
+<td>Incoming/outgoing correlation header</td>
+</tr>
+</tbody>
+</table>
+<p>Noisy libraries (<code>uvicorn.access</code>, <code>google.*</code>, <code>urllib3</code>, <code>aiokafka</code>) default to WARNING unless overridden.</p>
+<h3>Security</h3>
+<p><code>logging_sanitize.py</code> redacts <code>Authorization</code>, <code>X-Api-Key</code>, passwords, tokens from headers and <code>extra</code> fields before output.</p>
+<h3>Example alert queries</h3>
+<pre><code>event:http.request.slow count &gt; 10 in 5 min
+event:db.query.slow count &gt; 0 in 5 min
+event:http.request.unhandled_exception count &gt; 0 in 1 min
+request_id:&quot;abc-123&quot;  → full HTTP journey in Grafana
+</code></pre>
+<hr />
+<h2>13. HTTP resilience — errors, timeouts, consistent responses</h2>
+<p>Spring Boot analog: <code>@ControllerAdvice</code> + <code>@ExceptionHandler</code> + servlet timeout filters.</p>
+<h3>Error response shape</h3>
+<p>All HTTP errors return the same JSON envelope (including validation, auth, and 500s):</p>
+<pre><code class="language-json">{
+  &quot;error&quot;: {
+    &quot;code&quot;: &quot;NOT_FOUND&quot;,
+    &quot;message&quot;: &quot;Item not found&quot;,
+    &quot;status&quot;: 404,
+    &quot;details&quot;: null
+  },
+  &quot;request_id&quot;: &quot;abc-123&quot;
+}
+</code></pre>
+<p>Validation errors include <code>details</code> as a list of <code>{loc, msg, type}</code> objects. The <code>request_id</code> is echoed in the response header (<code>X-Request-Id</code> by default).</p>
+<h3>Layer rule: services raise domain errors, not HTTPException</h3>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Raises</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>services/</code></td>
+<td><code>AppError</code> subclasses</td>
+<td><code>NotFoundError("Item not found")</code></td>
+</tr>
+<tr>
+<td><code>dependencies.py</code></td>
+<td><code>UnauthorizedError</code>, <code>ServiceUnavailableError</code></td>
+<td>Missing/invalid API key</td>
+</tr>
+<tr>
+<td><code>routers/</code></td>
+<td>Nothing — delegates to services</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>http_errors.py</code></td>
+<td>Maps exceptions → JSON</td>
+<td>Global handlers</td>
+</tr>
+</tbody>
+</table>
+<p>Available error types in <code>app/exceptions.py</code>: <code>NotFoundError</code> (404), <code>UnauthorizedError</code> (401), <code>ServiceUnavailableError</code> (503), <code>RequestTimeoutError</code> (504), <code>AppError</code> base (500).</p>
+<h3>Global exception handlers</h3>
+<p>Registered in <code>register_exception_handlers(app)</code> (<code>app/http_errors.py</code>):</p>
+<table>
+<thead>
+<tr>
+<th>Exception</th>
+<th>HTTP</th>
+<th><code>error.code</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>AppError</code></td>
+<td><code>exc.status_code</code></td>
+<td><code>exc.code</code></td>
+</tr>
+<tr>
+<td><code>RequestValidationError</code></td>
+<td>422</td>
+<td><code>VALIDATION_ERROR</code></td>
+</tr>
+<tr>
+<td><code>StarletteHTTPException</code></td>
+<td><code>exc.status_code</code></td>
+<td>Mapped (e.g. <code>NOT_FOUND</code>)</td>
+</tr>
+<tr>
+<td>Unhandled <code>Exception</code></td>
+<td>500</td>
+<td><code>INTERNAL_ERROR</code></td>
+</tr>
+</tbody>
+</table>
+<p>Expected client errors (4xx) log at INFO; only true internal errors (<code>INTERNAL_ERROR</code> 5xx) get stack traces.</p>
+<h3>Request timeout middleware</h3>
+<p><code>RequestTimeoutMiddleware</code> wraps each handler with <code>asyncio.wait_for</code>. When exceeded:</p>
+<ul>
+<li>Returns <strong>504</strong> with <code>error.code = REQUEST_TIMEOUT</code></li>
+<li>Logs <code>event:http.request.timeout</code> at WARN</li>
+<li>Skipped when <code>HTTP_REQUEST_TIMEOUT_SECS=0</code> (disabled) or path is in <code>LOG_HTTP_EXCLUDE_PATHS</code> (K8s probes)</li>
+</ul>
+<h3>Middleware order</h3>
+<p>In <code>main.py</code>, timeout is <strong>inner</strong> (closer to routes), logging is <strong>outer</strong> — so access logs capture timeout responses and handler duration accurately.</p>
+<pre><code>Request → RequestLoggingMiddleware → RequestTimeoutMiddleware → route
+</code></pre>
+<h3>Configuration</h3>
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>HTTP_REQUEST_TIMEOUT_SECS</code></td>
+<td><code>60</code></td>
+<td>Max handler time; <code>0</code> disables</td>
+</tr>
+</tbody>
+</table>
+<h3>Structured <code>event</code> field (HTTP errors)</h3>
+<table>
+<thead>
+<tr>
+<th>Event</th>
+<th>Level</th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>http.error.application</code></td>
+<td>INFO / ERROR</td>
+<td><code>AppError</code> mapped to response</td>
+</tr>
+<tr>
+<td><code>http.error.validation</code></td>
+<td>INFO</td>
+<td>Pydantic / FastAPI validation failed</td>
+</tr>
+<tr>
+<td><code>http.error.unhandled</code></td>
+<td>ERROR</td>
+<td>Unexpected 500</td>
+</tr>
+<tr>
+<td><code>http.request.timeout</code></td>
+<td>WARN</td>
+<td>Handler exceeded timeout</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>14. Base repo checklist (template maintenance)</h2>
+<p>When updating this <strong>base repo</strong> (not a forked service):</p>
+<ul>
+<li>[x] Production DB pool observability</li>
+<li>[x] Structured logging with correlation IDs</li>
+<li>[x] Health endpoint split (liveness / readiness probes)</li>
+<li>[x] Kafka worker hardening</li>
+<li>[x] HTTP resilience (domain errors, timeout, global handlers)</li>
+<li>[x] Jenkins + New Relic + Dockerfile templates</li>
+<li>[x] ARCHITECTURE.md guidelines</li>
+<li>[ ] Confirm with infra: ECR/Helm path conventions stay current</li>
+<li>[ ] Optional: architecture-risk-review GitHub workflow (org standard)</li>
+</ul>
+  
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+<script>
+  (function () {
+    var dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+    mermaid.initialize({
+      startOnLoad: true,
+      theme: dark ? "dark" : "default",
+      securityLevel: "loose",
+      flowchart: { useMaxWidth: true, htmlLabels: true },
+    });
+  })();
+</script>
+
+</body>
+</html>

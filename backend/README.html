@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Python Base Repo — README</title>
+  <style>
+:root {
+  --bg: #ffffff;
+  --fg: #1a1a2e;
+  --muted: #5c6370;
+  --border: #e1e4e8;
+  --code-bg: #f6f8fa;
+  --pre-bg: #f6f8fa;
+  --link: #0969da;
+  --accent: #eef2ff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --fg: #e6edf3;
+    --muted: #8b949e;
+    --border: #30363d;
+    --code-bg: #161b22;
+    --pre-bg: #161b22;
+    --link: #58a6ff;
+    --accent: #1c2128;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  line-height: 1.6;
+  color: var(--fg);
+  background: var(--bg);
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 4rem;
+}
+h1, h2, h3, h4 { line-height: 1.25; margin-top: 1.5em; margin-bottom: 0.5em; }
+h1 { font-size: 2rem; border-bottom: 2px solid var(--border); padding-bottom: 0.3em; }
+h2 { font-size: 1.5rem; border-bottom: 1px solid var(--border); padding-bottom: 0.25em; }
+h3 { font-size: 1.2rem; }
+p, ul, ol { margin: 0.75em 0; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9em;
+  background: var(--code-bg);
+  padding: 0.15em 0.35em;
+  border-radius: 4px;
+}
+pre:not(.mermaid) {
+  background: var(--pre-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1rem;
+  overflow-x: auto;
+  line-height: 1.45;
+}
+pre code { background: none; padding: 0; font-size: 0.85em; }
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 1em 0;
+  font-size: 0.92em;
+  display: block;
+  overflow-x: auto;
+}
+th, td {
+  border: 1px solid var(--border);
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+}
+th { background: var(--accent); font-weight: 600; }
+tr:nth-child(even) td { background: var(--accent); }
+hr { border: none; border-top: 1px solid var(--border); margin: 2rem 0; }
+.header-meta { color: var(--muted); font-size: 0.9em; margin-bottom: 2rem; }
+pre.mermaid,
+.mermaid {
+  background: var(--accent);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1.25rem;
+  margin: 1.5em 0;
+  overflow-x: auto;
+  text-align: center;
+}
+pre.mermaid {
+  white-space: pre-wrap;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+</style>
+</head>
+<body>
+  <p class="header-meta">Generated from README.md · Python Base Repo</p>
+  <h1>Loan Scout</h1>
+<p>The service is newer version of partner-recommender which gives the lender recommendations after performing some business logic.</p>
+<h2>What's included</h2>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>What you get</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Architecture</strong></td>
+<td><code>routers</code> → <code>services</code> → <code>repositories</code> + <code>workers</code> / <code>clients</code></td>
+</tr>
+<tr>
+<td><strong>Config</strong></td>
+<td>Pydantic Settings, typed env vars, <code>SecretStr</code> for secrets</td>
+</tr>
+<tr>
+<td><strong>Health</strong></td>
+<td>K8s liveness / readiness probe endpoints</td>
+</tr>
+<tr>
+<td><strong>Logging</strong></td>
+<td>JSON prod logs, MDC <code>request_id</code>, sanitization, slow request/query</td>
+</tr>
+<tr>
+<td><strong>DB</strong></td>
+<td>asyncpg pool with observability (stats, saturation, acquire tracking)</td>
+</tr>
+<tr>
+<td><strong>Kafka</strong></td>
+<td>Consumer + producer templates, retries, graceful shutdown</td>
+</tr>
+<tr>
+<td><strong>HTTP</strong></td>
+<td>Global error JSON, domain exceptions, request timeout middleware</td>
+</tr>
+<tr>
+<td><strong>Deploy</strong></td>
+<td>Dockerfile (New Relic + gunicorn), Jenkinsfile templates (QA/UAT/prod)</td>
+</tr>
+<tr>
+<td><strong>Tests</strong></td>
+<td>27 unit tests (mocked infra)</td>
+</tr>
+</tbody>
+</table>
+<p>See <a href="./ARCHITECTURE.md">ARCHITECTURE.md</a> for full guidelines.</p>
+<h3>HTML documentation (browser-friendly)</h3>
+<p>Pre-built HTML with live Mermaid diagrams (requires network for diagram rendering):</p>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="./README.html">README.html</a></td>
+<td>README.md</td>
+</tr>
+<tr>
+<td><a href="./ARCHITECTURE.html">ARCHITECTURE.html</a></td>
+<td>ARCHITECTURE.md (includes flowchart)</td>
+</tr>
+</tbody>
+</table>
+<p>Regenerate after editing Markdown:</p>
+<pre><code class="language-bash">pip install markdown   # or: pip install -r requirements-dev.txt
+python scripts/md_to_html.py
+</code></pre>
+<h2>Quick start (local)</h2>
+<p><strong>Requires Python 3.11+</strong></p>
+<pre><code class="language-bash">python -m venv .venv &amp;&amp; source .venv/bin/activate
+pip install -r requirements.txt -r requirements-dev.txt
+cp .env.example .env
+
+# Apply your domain schema (edit scripts/init_schema.sql first)
+psql -h localhost -U postgres -d bre_db -f scripts/init_schema.sql
+
+# Dev server
+uvicorn app.main:app --reload --port 8000
+
+# Production-like (same image Jenkins builds)
+docker build -t loan-scout .
+docker run --env-file .env -p 8000:8000 loan-scout
+</code></pre>
+<h2>API</h2>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/livenessProbe</code></td>
+<td>Liveness — always 200</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/readinessProbe</code></td>
+<td>Readiness — <strong>503</strong> if deps unhealthy</td>
+</tr>
+</tbody>
+</table>
+<p>Domain endpoints go under <code>/api/v1/</code> — add a router in <code>app/routers/v1/</code> and protect it with the <code>verify_api_key</code> dependency (<code>X-Api-Key</code>).</p>
+<h2>Deploy (org standard)</h2>
+<p>Build and deploy are handled by <strong>Jenkins</strong> (infra team):</p>
+<ol>
+<li>Customize <code>Jenkinsfile</code>, <code>jenkinsfile.qa</code>, <code>Jenkinsfile.uat</code> — replace <code>loan-scout</code></li>
+<li>Add Helm values in <code>infra-deployment</code>: <code>infra/&lt;loan-scout&gt;/{qa,uat,prod}/</code></li>
+<li>Create ECR repository(s) for your service</li>
+<li>Configure K8s probes: <code>/livenessProbe</code> and <code>/readinessProbe</code></li>
+</ol>
+<p>Run <code>pytest</code> locally before pushing. Jenkins builds the Docker image; there is no in-repo GitHub Actions CI.</p>
+<h2>Tests</h2>
+<pre><code class="language-bash">pytest
+</code></pre>
+<h2>Related repos</h2>
+<table>
+<thead>
+<tr>
+<th>Repo</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>base-repo</code></td>
+<td>Java Spring Boot base template</td>
+</tr>
+<tr>
+<td><code>partner-recommender</code></td>
+<td>Production Python reference (domain-specific)</td>
+</tr>
+<tr>
+<td><code>infra-deployment</code></td>
+<td>Helm values and K8s manifests</td>
+</tr>
+</tbody>
+</table>
+  
+</body>
+</html>

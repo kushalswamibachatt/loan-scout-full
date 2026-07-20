@@ -1,0 +1,6 @@
+mobile	partner	user_id	source	eligible	status	ineligible_reasons	score	lenders	report_date
+9990001101	CREDITSEA	30101	scrub	1	ACTIVE		72.5	emi_3m|emi_6m	2026-07-14
+9990001102	CREDITSEA	30102	scrub	1	ACTIVE		55.0	emi_6m	2026-07-14
+919990001103	CREDITSEA	30103	scrub	0	INELIGIBLE	pincode			2026-07-14
+09990001104	CREDITSEA	30104	scrub	1	ACTIVE		81.2		2026-07-14
+badmobile	CREDITSEA	30105	scrub	1	ACTIVE		40.0		2026-07-14

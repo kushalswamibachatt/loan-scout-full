@@ -1,0 +1,21 @@
+fastapi==0.115.5
+uvicorn[standard]==0.32.1
+gunicorn==23.0.0
+pydantic==2.10.3
+pydantic-settings==2.6.1
+python-dotenv==1.0.1
+asyncpg==0.30.0
+google-cloud-bigquery==3.27.0
+google-auth==2.37.0
+aiokafka==0.11.0
+newrelic==10.6.0
+apscheduler==3.10.4        # cron scheduler for the jobs pod (stale-offer expiry)
+
+# compute layer (partner-recommender migration)
+pandas==2.2.3
+numpy==1.26.4
+pymongo==4.10.1
+google-cloud-storage==2.18.2
+fsspec>=2024.2.0
+gcsfs>=2024.2.0
+redis>=5.0,<6

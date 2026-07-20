@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cascade Recommendation Service — Architecture & Implementation Status</title>
+<style>
+  :root{
+    --navy:#1f3864; --accent:#2e6da4; --bg:#f7f9fc; --card:#ffffff;
+    --green:#1e7a3c; --green-bg:#e6f4ea; --amber:#9a6a00; --amber-bg:#fdf3d7;
+    --red:#b3261e; --red-bg:#fdecea; --grey:#555; --border:#dfe6ef;
+    --code-bg:#f2f4f7; --mono:'SF Mono',Consolas,Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,'Segoe UI',Calibri,Arial,sans-serif;background:var(--bg);color:#222;line-height:1.55}
+  header{background:linear-gradient(120deg,var(--navy),#2e5a94);color:#fff;padding:42px 24px 34px;text-align:center}
+  header h1{margin:0;font-size:30px;letter-spacing:.3px}
+  header .sub{margin-top:8px;font-size:15px;opacity:.9}
+  header .meta{margin-top:14px;font-size:12.5px;opacity:.75;font-family:var(--mono)}
+  header .loop{display:inline-block;margin-top:16px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);
+    border-radius:20px;padding:7px 18px;font-size:13px;font-weight:600}
+  nav{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--border);z-index:50;
+    display:flex;flex-wrap:wrap;justify-content:center;gap:2px;padding:8px 12px;box-shadow:0 2px 6px rgba(0,0,0,.05)}
+  nav a{color:var(--navy);text-decoration:none;font-size:12.5px;font-weight:600;padding:6px 11px;border-radius:6px}
+  nav a:hover{background:var(--bg)}
+  main{max-width:1080px;margin:0 auto;padding:28px 22px 80px}
+  section{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:26px 30px;margin-top:26px;
+    box-shadow:0 1px 3px rgba(20,40,80,.05)}
+  h2{color:var(--navy);font-size:21px;margin:0 0 4px;border-bottom:2px solid var(--border);padding-bottom:8px}
+  h3{color:var(--accent);font-size:15.5px;margin:24px 0 8px}
+  p{margin:10px 0}
+  .lead{font-size:14.5px;color:#333}
+  .muted{color:var(--grey);font-size:12.5px;font-style:italic}
+  code, .mono{font-family:var(--mono);font-size:12px;background:var(--code-bg);padding:1px 5px;border-radius:4px}
+  pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;
+    font-family:var(--mono);font-size:12px;line-height:1.6;margin:12px 0}
+  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13px}
+  th{background:var(--accent);color:#fff;text-align:left;padding:8px 11px;font-size:12.5px}
+  td{border:1px solid var(--border);padding:7px 11px;vertical-align:top}
+  tr:nth-child(even) td{background:#fafcff}
+  .badge{display:inline-block;font-size:10.5px;font-weight:700;letter-spacing:.4px;padding:2px 9px;border-radius:10px;white-space:nowrap}
+  .b-done{background:var(--green-bg);color:var(--green)}
+  .b-uncommitted{background:var(--amber-bg);color:var(--amber)}
+  .b-todo{background:var(--red-bg);color:var(--red)}
+  .b-deferred{background:#e8eaf0;color:#4a5568}
+  /* flow pipeline */
+  .pipeline{display:flex;flex-wrap:wrap;align-items:stretch;gap:0;margin:18px 0}
+  .stage{flex:1 1 150px;min-width:150px;background:#fff;border:2px solid var(--accent);border-radius:10px;
+    padding:12px 12px;margin:6px 18px 6px 0;position:relative}
+  .stage:not(:last-child)::after{content:"➜";position:absolute;right:-17px;top:42%;color:var(--accent);font-size:16px;font-weight:bold}
+  .stage h4{margin:0 0 6px;font-size:13px;color:var(--navy)}
+  .stage p{margin:0;font-size:11.5px;color:#444;line-height:1.45}
+  .stage.ext{border-style:dashed;border-color:#8a97ab;background:#f4f6fa}
+  .stage.todo{border-color:var(--red);background:var(--red-bg)}
+  .stage .tag{font-size:9.5px;font-weight:700;letter-spacing:.5px;color:var(--accent);display:block;margin-bottom:3px}
+  .stage.ext .tag{color:#6a7789}
+  .stage.todo .tag{color:var(--red)}
+  /* layer diagram */
+  .layers{margin:16px 0}
+  .layer{border-radius:10px;padding:14px 18px;margin:0 0 10px;border-left:6px solid var(--navy);background:#eef3fa}
+  .layer.l2{margin-left:34px;border-left-color:var(--accent);background:#f0f7f2}
+  .layer.l3{margin-left:68px;border-left-color:#7c5cbf;background:#f5f1fb}
+  .layer b{color:var(--navy);font-size:14px}
+  .layer span{display:block;font-size:12.5px;color:#3a3a3a;margin-top:3px}
+  .cols{display:flex;gap:18px;flex-wrap:wrap}
+  .cols>div{flex:1 1 300px}
+  .callout{border-left:5px solid var(--accent);background:#eef3fa;border-radius:0 8px 8px 0;padding:12px 16px;margin:14px 0;font-size:13px}
+  .callout.warn{border-left-color:var(--amber);background:var(--amber-bg)}
+  .callout.ok{border-left-color:var(--green);background:var(--green-bg)}
+  .callout.bad{border-left-color:var(--red);background:var(--red-bg)}
+  .kv{display:grid;grid-template-columns:190px 1fr;gap:6px 14px;font-size:13px;margin:10px 0}
+  .kv b{color:var(--navy)}
+  .num{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;
+    background:var(--navy);color:#fff;font-size:11.5px;font-weight:700;margin-right:9px;flex:none}
+  .step{display:flex;align-items:flex-start;margin:9px 0;font-size:13.5px}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;margin-top:10px}
+  footer{text-align:center;color:var(--grey);font-size:11.5px;padding:26px}
+  svg text{font-family:-apple-system,'Segoe UI',Arial,sans-serif}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Cascade Recommendation Service</h1>
+  <div class="sub">Architecture, End-to-End Flow &amp; Implementation Status</div>
+  <div class="meta">repo: bachatt-app/loan-scout &nbsp;·&nbsp; branch: kushal/cascade-integration &nbsp;·&nbsp; status date: 2026-07-14 &nbsp;·&nbsp; 210 tests passing</div>
+  <div class="loop">Full loop live-verified: &nbsp;config-in → build → serve → outcome → measurement</div>
+</header>
+
+<nav>
+  <a href="#overview">Overview</a>
+  <a href="#update">Latest Update</a>
+  <a href="#arch">Architecture</a>
+  <a href="#mindmap">Mind Map</a>
+  <a href="#e2e">End-to-End Flow</a>
+  <a href="#assign">Assignment</a>
+  <a href="#engine">Engine</a>
+  <a href="#api">API</a>
+  <a href="#data">Data Model</a>
+  <a href="#done">Implemented</a>
+  <a href="#left">What's Left</a>
+  <a href="#matrix">Status Matrix</a>
+</nav>
+
+<main>
+
+<!-- ============================================== OVERVIEW -->
+<section id="overview">
+  <h2>1 · What this service is</h2>
+  <p class="lead">
+    The Cascade Recommendation Service decides, per user, the <b>ordered list of lending-partner offers</b>
+    ("the cascade") shown in the app. It replaces partner-recommender's legacy serve path
+    (the <code>PriorityResolver</code> rules engine) with a three-layer, fully configurable
+    <b>A/B experimentation architecture</b> — a product manager can run controlled experiments on
+    partner ordering and mix <b>without a code deploy</b>.
+  </p>
+  <div class="cols">
+    <div>
+      <h3>Design principles</h3>
+      <ul style="font-size:13px">
+        <li><b>Deterministic</b> — SHA-256 bucketing; no per-user state needed to know a user's arm.</li>
+        <li><b>Safe by default</b> — dormant behind a kill switch; config validated before every build; write-API rolls back invalid batches.</li>
+        <li><b>Measurable</b> — every served row is stamped with its cohort; outcomes flow back so the readout ranks cohorts with real approvals.</li>
+        <li><b>Comparable</b> — shadow-diff and CONTROL-parity modes let the new engine be compared against production before any cutover.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Where it lives</h3>
+      <div class="kv">
+        <b>Repo</b><span>bachatt-app/loan-scout (FastAPI, Python)</span>
+        <b>Branch</b><span>kushal/cascade-integration</span>
+        <b>DB (local dev)</b><span>Postgres <code>loan_scout</code> @ localhost:5544 (trust)</span>
+        <b>Server</b><span><code>uvicorn app.main:app --port 8000</code></span>
+        <b>Admin auth</b><span>header <code>x-api-key</code></span>
+        <b>Kill switch</b><span>flag <code>cascade_model</code> = <code>flat</code> (off) | <code>cohort_level</code> (on)</span>
+        <b>Rollout</b><span>flag <code>cascade_rollout_pct</code> = <code>0..100</code> (gradual % ramp)</span>
+      </div>
+    </div>
+  </div>
+  <div class="legend">
+    <span><span class="badge b-done">DONE · COMMITTED</span> merged/pushed on the branch</span>
+    <span><span class="badge b-uncommitted">DONE · UNCOMMITTED</span> working tree only (by request)</span>
+    <span><span class="badge b-todo">NOT STARTED</span> remaining work</span>
+    <span><span class="badge b-deferred">DEFERRED</span> intentionally postponed</span>
+  </div>
+</section>
+
+<!-- ============================================== LATEST UPDATE -->
+<section id="update">
+  <h2>1b · What changed in this update <span class="muted" style="font-size:13px">(2026-07-14)</span></h2>
+  <p class="lead">Two things landed since the 2026-07-08 status: the <b>compute layer</b> (bureau gating + propensity — the
+  <i>input</i> the cascade sits on top of) was merged in from partner-recommender, and the <b>QA schema</b> was hardened for
+  first deploy. Test suite grew <b>155 → 187</b>.</p>
+  <table>
+    <tr><th>Change</th><th>What it is</th><th style="width:165px">Status</th></tr>
+    <tr><td><b>Compute-layer merge (PR #4)</b></td>
+        <td>9 partner <code>run_checks</code> eligibility gates, 3 bureau feature builders (scrub / soft-pull / GCS),
+        propensity, bureau constants, and Mongo/GCS clients — ported verbatim from partner-recommender into loan-scout's
+        layering. This is the <i>input</i> to the cascade; ranking stays the cascade's job.</td>
+        <td><span class="badge b-done">MERGED · 75b0988</span></td></tr>
+    <tr><td><b>Mongo/GCS lifespan + readiness</b></td>
+        <td>Mongo &amp; GCS clients init/close in the app lifespan; added the missing <b>GCS readiness</b> leg
+        (<code>gcs.check_health()</code>, skipped-when-unconfigured, required only in gcs mode with a bucket set) alongside
+        the existing mongo check.</td>
+        <td><span class="badge b-done">DONE · 523c2b0</span></td></tr>
+    <tr><td><b>Per-partner run_checks tests</b></td>
+        <td>Contract + clean-eligible + bad-ineligible tests across all 9 partners on a fixture master (stubbed pincode fn,
+        feature-less master). <b>+27 tests.</b></td>
+        <td><span class="badge b-done">DONE · 523c2b0</span></td></tr>
+    <tr><td><b>Serve-status vocabulary</b></td>
+        <td><code>serve_status.py</code> — SERVED → IN_PROCESS → APPROVED / DISBURSED / REJECTED / EXPIRED. Every built slot
+        is stamped <code>SERVED</code>; measurement counts only success statuses.</td>
+        <td><span class="badge b-done">DONE · 68c4f0f</span></td></tr>
+    <tr><td><b>QA schema hardening</b></td>
+        <td>Every table: surrogate <code>id BIGINT</code> PK, natural keys as UNIQUE, <b>no FKs</b> and <b>no CHECK
+        constraints</b> — both enforced in code (CHECK rules moved into <code>CascadeConfig.validate()</code>). Vast
+        <code>TEXT</code> → bounded <code>VARCHAR(n)</code>. <code>status DEFAULT 'SERVED'</code>. Timestamps as
+        <code>TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP</code>.</td>
+        <td><span class="badge b-done">DONE · a397a5d · e12d48e</span></td></tr>
+    <tr><td><b>Shared-DB isolation for QA</b></td>
+        <td>Service shares <code>bre_db</code> with partner-recommender; all cascade tables live in a dedicated
+        <code>cascade</code> schema via <code>DB_SCHEMA=cascade</code> (search_path pinned per connection).
+        <code>qa_setup_bre_db_cascade_schema.sql</code> creates it.</td>
+        <td><span class="badge b-done">DONE</span></td></tr>
+    <tr><td><b>User-landing flow (Track 1 — bureau)</b></td>
+        <td>Precompute pipeline mirroring partner-recommender's <code>POST /recommend</code>: build the bureau
+        master → <code>run_checks</code> → write computed eligibility to <code>eligibility_input</code> → build each
+        user's cascade. New <code>POST /admin/recommend {inserted_at, bureau_type}</code> (background job). Eligibility
+        is now <b>computed in-service</b> (the <code>eligible</code> flag drives <code>{"eligible": true}</code> gates),
+        not assumed from upstream.</td>
+        <td><span class="badge b-done">DONE</span></td></tr>
+    <tr><td><b>User-landing flow (Track 2 — no-source)</b></td>
+        <td>Non-onboarded users (no bureau data) get <code>RAM_FINCORP + CREDITSEA + GROMO</code> (KISSHT/PAISABOXX
+        dropped), ordered by a deterministic CREDITSEA↔GROMO A/B. <code>GET /recommendations/{mobile}</code> branches:
+        bureau rows → read; none → no-source.</td>
+        <td><span class="badge b-done">DONE</span></td></tr>
+    <tr><td><b>No-source Kafka onboarding (Flow B)</b></td>
+        <td>Ported partner-recommender's <code>user_created</code> consumer (adapted to loan-scout config/DB): on each
+        <code>bachatt_user_created</code> event, onboard the user by <b>writing</b> the no-source cascade to
+        <code>recommendations_summary</code> — idempotent (skips users who already have rows, never clobbers a bureau
+        build). N workers, manual commit, ack-to-skip; started from the lifespan. No-source is now <b>write-time</b>;
+        the read-time inject stays as the straggler net.</td>
+        <td><span class="badge b-done">DONE</span></td></tr>
+  </table>
+  <div class="callout ok"><b>Verified:</b> full suite <b>187 passing</b>; the QA DDL runs clean on a throwaway Postgres —
+  all 12 tables create, <code>status</code> defaults to SERVED, <code>CURRENT_TIMESTAMP</code> populates, feature flags seed.</div>
+  <p class="muted">Commits <code>75b0988</code> (merge) · <code>9e0378f</code> · <code>523c2b0</code> · <code>a397a5d</code> ·
+  <code>e12d48e</code> are on <code>kushal/cascade-integration</code> locally (not yet pushed at time of writing).</p>
+</section>
+
+<!-- ============================================== ARCHITECTURE -->
+<section id="arch">
+  <h2>2 · High-level architecture</h2>
+
+  <h3>2.1 The three layers — the core mental model</h3>
+  <div class="layers">
+    <div class="layer">
+      <b>COHORT&nbsp; — an experiment arm</b>
+      <span>A complete recommendation strategy a slice of users receives (e.g. <code>CONTROL 50%</code>, <code>COHORT_1 30%</code>, <code>COHORT_2 20%</code>).
+      All cohorts of one experiment share an <code>experiment_name</code>; weights must sum to 100 and exactly one arm is the control.
+      <i>Analogy: the A / B / C of an A/B/C test.</i></span>
+    </div>
+    <div class="layer l2">
+      <b>LEVEL&nbsp; — an ordered stage inside a cohort</b>
+      <span>Levels are tried in order (L1, L2, L3 …). Each has a <b>split strategy</b> (<code>fixed</code> / <code>random</code> / <code>propensity</code>),
+      an <b>advance condition</b> (e.g. on rejection or offer-disabled) and an optional <code>max_constituents</code>.
+      A level can also run its <b>own overlapping experiment</b> with its own salt.
+      <i>Analogy: rounds of a fallback waterfall.</i></span>
+    </div>
+    <div class="layer l3">
+      <b>CONSTITUENT&nbsp; — a concrete offer slot inside a level</b>
+      <span><code>partner</code> + optional <code>lender</code> + optional <code>attribute</code>, guarded by a <code>gate_spec</code>
+      (eligibility rules like <code>pq_in: [PQ1]</code>, <code>lender: zype</code>, propensity band) and weighted for random/propensity splits.
+      <i>Analogy: one offer card shown to the user.</i></span>
+    </div>
+  </div>
+
+  <h3>2.2 Layered code structure</h3>
+  <pre>routers/            HTTP layer — recommendations + admin (build, config, shadow, measurement, outcome)
+   │  (FastAPI Depends() injection — no module-level singletons)
+services/           orchestration — CascadeBuildService, ConfigService, ConfigAdminService,
+   │                MeasurementService, OutcomeService
+repositories/       SQL — one repo per table; BaseRepository with param-bound generic _update_row
+   │
+engine/             PURE decision logic (no I/O — unit-testable in isolation):
+   ├─ assigner.py          SHA-256 deterministic cohort bucketing
+   ├─ context_builder.py   eligibility rows → EligibilityContext (+propensity bands)
+   ├─ engine.py            gate → split → emit → compact
+   ├─ split.py             fixed / random / propensity strategies
+   ├─ level_experiment.py  overlapping per-level experiment variant selection
+   ├─ propensity.py        score → HIGH/LOW band via tunable threshold
+   ├─ shadow_diff.py       new-vs-live slot diff (added/removed/reordered)
+   └─ legacy_parity.py     ported legacy PriorityResolver (CONTROL parity)
+   │
+Postgres            config tables + runtime tables (see §7)</pre>
+  <p class="muted">Models are frozen dataclasses. The DB client installs a JSONB codec — required for asyncpg to round-trip JSONB columns.</p>
+</section>
+
+<!-- ============================================== MIND MAP -->
+<section id="mindmap">
+  <h2>2b · Mind map — the whole system in one glance</h2>
+  <p class="muted">Six branches around the service core. Leaf colors = status: green done·committed, amber done·uncommitted, red not started / gap, grey external·deferred.</p>
+  <div style="overflow-x:auto">
+  <svg viewBox="0 0 1240 830" style="min-width:980px;width:100%;height:auto" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Cascade service mind map">
+
+    <!-- ── branch connectors: center → hubs ── -->
+    <path d="M 545 402 C 480 300, 480 205, 430 148" fill="none" stroke="#6a7789" stroke-width="2.5"/>
+    <path d="M 520 430 L 430 430"                    fill="none" stroke="#2e6da4" stroke-width="2.5"/>
+    <path d="M 545 458 C 480 560, 480 655, 430 712"  fill="none" stroke="#1e7a3c" stroke-width="2.5"/>
+    <path d="M 695 402 C 760 300, 760 205, 810 148"  fill="none" stroke="#7c5cbf" stroke-width="2.5"/>
+    <path d="M 720 430 L 810 430"                    fill="none" stroke="#2e6da4" stroke-width="2.5"/>
+    <path d="M 695 458 C 760 560, 760 655, 810 712"  fill="none" stroke="#9a6a00" stroke-width="2.5"/>
+
+    <!-- ── leaf connectors (left side: leaf right edge → hub left edge) ── -->
+    <g stroke="#b9c6d8" stroke-width="1.4" fill="none">
+      <path d="M 210 99  Q 222 99  230 132"/>
+      <path d="M 210 135 L 230 138"/>
+      <path d="M 210 171 Q 222 171 230 148"/>
+
+      <path d="M 210 369 Q 222 369 230 422"/>
+      <path d="M 210 405 L 230 427"/>
+      <path d="M 210 441 L 230 433"/>
+      <path d="M 210 477 Q 222 477 230 438"/>
+
+      <path d="M 210 659 Q 222 659 230 712"/>
+      <path d="M 210 695 L 230 717"/>
+      <path d="M 210 731 L 230 723"/>
+      <path d="M 210 767 Q 222 767 230 728"/>
+
+      <!-- right side: hub right edge → leaf left edge -->
+      <path d="M 1010 132 Q 1018 81  1030 81"/>
+      <path d="M 1010 137 L 1030 117"/>
+      <path d="M 1010 143 L 1030 153"/>
+      <path d="M 1010 148 Q 1018 189 1030 189"/>
+
+      <path d="M 1010 422 Q 1018 369 1030 369"/>
+      <path d="M 1010 427 L 1030 405"/>
+      <path d="M 1010 433 L 1030 441"/>
+      <path d="M 1010 438 Q 1018 477 1030 477"/>
+
+      <path d="M 1010 712 Q 1018 659 1030 659"/>
+      <path d="M 1010 717 L 1030 695"/>
+      <path d="M 1010 723 L 1030 731"/>
+      <path d="M 1010 728 Q 1018 767 1030 767"/>
+    </g>
+
+    <!-- ── center node ── -->
+    <rect x="520" y="398" width="200" height="64" rx="14" fill="#1f3864"/>
+    <text x="620" y="424" text-anchor="middle" fill="#fff" font-size="15.5" font-weight="700">CASCADE SERVICE</text>
+    <text x="620" y="444" text-anchor="middle" fill="#cfe0f5" font-size="9.5">cohort → level → constituent · loan-scout</text>
+
+    <!-- ── hubs ── -->
+    <g font-size="12" font-weight="700" fill="#fff" text-anchor="middle">
+      <rect x="230" y="122" width="200" height="36" rx="10" fill="#6a7789"/>
+      <text x="330" y="145">UPSTREAM &amp; INGESTION</text>
+      <rect x="230" y="412" width="200" height="36" rx="10" fill="#2e6da4"/>
+      <text x="330" y="435">CONFIG-IN (MANAGER)</text>
+      <rect x="230" y="702" width="200" height="36" rx="10" fill="#1e7a3c"/>
+      <text x="330" y="725">MEASUREMENT LOOP</text>
+      <rect x="810" y="122" width="200" height="36" rx="10" fill="#7c5cbf"/>
+      <text x="910" y="145">EXPERIMENTATION</text>
+      <rect x="810" y="412" width="200" height="36" rx="10" fill="#2e6da4"/>
+      <text x="910" y="435">BUILD &amp; SERVE</text>
+      <rect x="810" y="702" width="200" height="36" rx="10" fill="#9a6a00"/>
+      <text x="910" y="725">SAFETY &amp; ROLLOUT</text>
+    </g>
+
+    <!-- ── leaves ── -->
+    <!-- status fills: done #e6f4ea/#1e7a3c · uncommitted #fdf3d7/#9a6a00 · todo #fdecea/#b3261e · ext/deferred #eceff4/#8a97ab -->
+    <g font-size="10">
+      <!-- UPSTREAM & INGESTION (3) -->
+      <rect x="4" y="86"  width="206" height="26" rx="7" fill="#eceff4" stroke="#8a97ab"/>
+      <text x="107" y="103" text-anchor="middle" fill="#4a5568">bureau / partner pipelines (external)</text>
+      <rect x="4" y="122" width="206" height="26" rx="7" fill="#eceff4" stroke="#8a97ab"/>
+      <text x="107" y="139" text-anchor="middle" fill="#4a5568">Kafka ingestion consumer — DEFERRED</text>
+      <rect x="4" y="158" width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="107" y="175" text-anchor="middle" fill="#14532d">eligibility_input store ✓</text>
+
+      <!-- CONFIG-IN (4) -->
+      <rect x="4" y="356" width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="107" y="373" text-anchor="middle" fill="#14532d">POST /config/apply batch ✓ 6da177e</text>
+      <rect x="4" y="392" width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="107" y="409" text-anchor="middle" fill="#14532d">validate-before-commit → rollback ✓</text>
+      <rect x="4" y="428" width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="107" y="445" text-anchor="middle" fill="#14532d">all config ops in one transaction ✓</text>
+      <rect x="4" y="464" width="206" height="26" rx="7" fill="#fdecea" stroke="#b3261e"/>
+      <text x="107" y="481" text-anchor="middle" fill="#7f1d1d">manager frontend — NOT STARTED</text>
+
+      <!-- MEASUREMENT LOOP (4) -->
+      <rect x="4" y="646" width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="107" y="663" text-anchor="middle" fill="#14532d">outcome write-back ✓ f7e04d1</text>
+      <rect x="4" y="682" width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="107" y="699" text-anchor="middle" fill="#14532d">approval rate · lift · winner ✓</text>
+      <rect x="4" y="718" width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="107" y="735" text-anchor="middle" fill="#14532d">cohort_id on every row — no join ✓</text>
+      <rect x="4" y="754" width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="107" y="771" text-anchor="middle" fill="#14532d">level-experiment readout ✓ 97daabf</text>
+
+      <!-- EXPERIMENTATION (4) -->
+      <rect x="1030" y="68"  width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="1133" y="85"  text-anchor="middle" fill="#14532d">sha256(id:exp) % 100 buckets ✓</text>
+      <rect x="1030" y="104" width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="1133" y="121" text-anchor="middle" fill="#14532d">CONTROL 50 · COHORT_1 30 · C2 20</text>
+      <rect x="1030" y="140" width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="1133" y="157" text-anchor="middle" fill="#14532d">level-grain experiments, own salt ✓</text>
+      <rect x="1030" y="176" width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="1133" y="193" text-anchor="middle" fill="#14532d">propensity HIGH/LOW cutoff ✓</text>
+
+      <!-- BUILD & SERVE (4) -->
+      <rect x="1030" y="356" width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="1133" y="373" text-anchor="middle" fill="#14532d">6-step build: gate→…→write ✓</text>
+      <rect x="1030" y="392" width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="1133" y="409" text-anchor="middle" fill="#14532d">engine: gate · split · emit · compact ✓</text>
+      <rect x="1030" y="428" width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="1133" y="445" text-anchor="middle" fill="#14532d">atomic replace of summary rows ✓</text>
+      <rect x="1030" y="464" width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="1133" y="481" text-anchor="middle" fill="#14532d">GET /recommendations/{mobile} ✓</text>
+
+      <!-- SAFETY & ROLLOUT (4) -->
+      <rect x="1030" y="646" width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="1133" y="663" text-anchor="middle" fill="#14532d">kill switch cascade_model ✓</text>
+      <rect x="1030" y="682" width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="1133" y="699" text-anchor="middle" fill="#14532d">shadow-diff (no writes) ✓ 45f7dd5</text>
+      <rect x="1030" y="718" width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="1133" y="735" text-anchor="middle" fill="#14532d">CONTROL parity ✓ c122574</text>
+      <rect x="1030" y="754" width="206" height="26" rx="7" fill="#e6f4ea" stroke="#1e7a3c"/>
+      <text x="1133" y="771" text-anchor="middle" fill="#14532d">M5/M6 gradual rollout ✓ 5ca84e0</text>
+    </g>
+  </svg>
+  </div>
+  <div class="legend">
+    <span><span class="badge b-done">GREEN</span> done · committed</span>
+    <span><span class="badge b-uncommitted">AMBER</span> done · uncommitted</span>
+    <span><span class="badge b-todo">RED</span> not started / gap</span>
+    <span><span class="badge b-deferred">GREY</span> external / deferred</span>
+  </div>
+</section>
+
+<!-- ============================================== END TO END -->
+<section id="e2e">
+  <h2>3 · End-to-end flow (production picture)</h2>
+  <p class="lead">The full lifecycle of one user, from upstream data to a measured experiment result.
+  Dashed boxes are <b>upstream/external</b>; the red box is the one pipeline piece <b>not built yet</b>.</p>
+
+  <div class="pipeline">
+    <div class="stage ext"><span class="tag">UPSTREAM</span><h4>Bureau / partner pipelines</h4>
+      <p>partner-recommender computes eligibility (PQ labels, active lenders) and the 0–100 propensity <i>score</i>.</p></div>
+    <div class="stage"><span class="tag">THIS SERVICE</span><h4>Precompute pipeline</h4>
+      <p><code>POST /admin/recommend {inserted_at, bureau_type}</code> — build master → <code>run_checks</code> →
+      write <code>eligibility_input</code> → build cascades. Eligibility computed in-service. <i>Triggered by daily cron / POST (batch by date) — Kafka not applicable here.</i></p></div>
+    <div class="stage"><span class="tag">THIS SERVICE</span><h4>Eligibility store</h4>
+      <p><code>eligibility_input</code> keeps per-partner payloads; newest row per partner wins at build time.</p></div>
+    <div class="stage"><span class="tag">THIS SERVICE</span><h4>Build</h4>
+      <p><code>POST /admin/build/{mobile}</code> — assign cohort, run engine (or legacy parity), write slots atomically.</p></div>
+  </div>
+  <div class="pipeline">
+    <div class="stage"><span class="tag">THIS SERVICE</span><h4>Serve</h4>
+      <p><code>GET /recommendations/{mobile}</code> returns ordered slots from <code>recommendations_summary</code> (each stamped with cohort_id).</p></div>
+    <div class="stage ext"><span class="tag">DOWNSTREAM</span><h4>App + lender journeys</h4>
+      <p>User sees the cascade, applies; lender integrations produce approval / disbursal / rejection events.</p></div>
+    <div class="stage"><span class="tag">THIS SERVICE</span><h4>Outcome write-back</h4>
+      <p><code>POST /admin/outcome/{mobile}</code> stamps status / offer_amount / meta onto the exact served slot.</p></div>
+    <div class="stage"><span class="tag">THIS SERVICE</span><h4>Measurement</h4>
+      <p><code>GET /admin/measurement/{exp}</code> — per-cohort approval rate, lift vs control (pp), winner.</p></div>
+  </div>
+
+  <div class="callout ok"><b>The loop closes:</b> a manager changes config via the write-API → users are rebuilt into cohorts →
+  outcomes attach to the cohort that served them → the readout says which cohort wins → the manager promotes the winner via the write-API again.</div>
+
+  <h3>3.1 Build flow in detail — <code>CascadeBuildService.build_for_mobile</code></h3>
+  <div class="step"><span class="num">0</span><div><b>GATE (kill switch)</b> — flag <code>cascade_model</code> must equal <code>cohort_level</code>, otherwise return <code>built=false, reason="dormant"</code>. The service ships OFF.</div></div>
+  <div class="step"><span class="num">0b</span><div><b>ROLLOUT (M5/M6 ramp)</b> — hash the user into an independent rollout bucket; serve only if <code>bucket &lt; cascade_rollout_pct</code>, else <code>reason="not in rollout"</code> (left to legacy). Raising the % only adds users — never drops one.</div></div>
+  <div class="step"><span class="num">1</span><div><b>CONFIG</b> — load the entire cohort/level/constituent snapshot and <code>validate()</code>. Any ERROR-level issue (weights ≠ 100, no control, empty level…) <b>aborts the build</b> — a broken config is never served.</div></div>
+  <div class="step"><span class="num">2</span><div><b>ASSIGN</b> — hash <code>entity_id</code> (= user_id, else mobile) into the single active experiment's arm; record the allotment (first write wins → sticky). <b>2b:</b> also record each overlapping level-experiment allotment under its own name/salt.</div></div>
+  <div class="step"><span class="num">3</span><div><b>CONTEXT</b> — read <code>eligibility_input</code> history; <code>propensity_config.thresholds</code> classifies numeric scores into HIGH/LOW bands; build the <code>EligibilityContext</code>.</div></div>
+  <div class="step"><span class="num">4</span><div><b>ENGINE</b> — gate → split → emit → compact (see §5). <b>Branch:</b> if the assigned cohort equals flag <code>legacy_parity_cohort</code>, serve via the ported legacy <code>PriorityResolver</code> instead (flat slots, level_no=0) — CONTROL parity.</div></div>
+  <div class="step"><span class="num">5</span><div><b>WRITE</b> — atomically replace the user's rows in <code>recommendations_summary</code>. An empty build clears stale rows too.</div></div>
+
+  <h3>3.2 Shadow path (pre-cutover safety)</h3>
+  <p style="font-size:13.5px"><code>shadow_diff_for_mobile</code> runs the same steps 1–4 but <b>deliberately ignores the kill switch</b>,
+  <b>never writes</b> recommendations and <b>never records an allotment</b> (a shadow run must not pollute the audit table).
+  It diffs the would-be slots against live <code>recommendations_summary</code> — identity = (partner, lender, attribute) —
+  classifying <b>added / removed / reordered</b> with an overall <code>identical</code> flag, and persists the result to
+  <code>cascade_shadow_diffs</code>. This is how you verify the new engine against production <i>before</i> flipping the flag.</p>
+</section>
+
+<!-- ============================================== ASSIGNMENT -->
+<section id="assign">
+  <h2>4 · Deterministic cohort assignment</h2>
+  <pre>bucket = int.from_bytes(sha256(f"{entity_id}:{experiment_name}").digest(), "big") % 100
+
+arms are walked in sorted cohort_id order by cumulative weight:
+    COHORT_1  30%   →  buckets  0–29
+    COHORT_2  20%   →  buckets 30–49
+    CONTROL   50%   →  buckets 50–99</pre>
+  <ul style="font-size:13.5px">
+    <li><b>Salt = experiment_name.</b> Rename the experiment → everyone reshuffles. Keep it stable → assignments stay sticky forever.</li>
+    <li><b>Pure function.</b> The <code>experiment_allotments</code> table is an audit log, not the source of truth.</li>
+    <li><b>Config-validated.</b> Weights must sum to 100 with exactly one control — enforced before any build or config commit.</li>
+  </ul>
+
+  <h3>4.1 Level-grain (overlapping) experiments</h3>
+  <p style="font-size:13.5px">A level can run its <b>own experiment</b>, orthogonal to the cohort experiment, because it hashes with its
+  <b>own experiment_name = its own salt</b>. Users in the same cohort split independently across level variants.</p>
+  <ul style="font-size:13.5px">
+    <li>Table <code>cascade_level_experiments</code>: variant_id, experiment_name, weight, is_control, split_type, split_config.</li>
+    <li>The chosen variant <b>overrides that level's split</b> for that user; levels without variants are untouched (backward compatible).</li>
+    <li>Seeded example: COHORT_1 · L2 runs <code>l2_order_v1</code> — <code>MV_FIRST</code> vs <code>KISSHT_FIRST</code>, 50/50, via <code>split_config.order</code>.</li>
+    <li>Each level experiment logs allotments under its own name → independent readout (readout endpoint gap noted in §9).</li>
+  </ul>
+</section>
+
+<!-- ============================================== ENGINE -->
+<section id="engine">
+  <h2>5 · The decision engine</h2>
+  <p class="lead"><code>engine.build(cohort_id, config, ctx, entity_id)</code> walks the cohort's levels in order; per level:</p>
+  <table>
+    <tr><th style="width:110px">Phase</th><th>Logic</th></tr>
+    <tr><td><b>Gate</b></td><td>Filter constituents by <code>gate_spec</code> against the user's eligibility context — <code>pq</code>/<code>pq_in</code>, <code>lender</code> availability, propensity band. Ineligible slots drop out.</td></tr>
+    <tr><td><b>Split</b></td><td><code>fixed</code> = config order (optionally overridden by a level-experiment variant's <code>split_config.order</code>) · <code>random</code> = weighted deterministic pick · <code>propensity</code> = route by HIGH/LOW band.</td></tr>
+    <tr><td><b>Emit</b></td><td>Produce <code>ResolvedSlot</code> rows: partner, lender, attribute, cohort_id, level_no, constituent_index.</td></tr>
+    <tr><td><b>Compact</b></td><td>Concatenate all levels and renumber to a gap-free <code>serve_priority</code> 1..N.</td></tr>
+  </table>
+
+  <h3>5.1 Propensity band service</h3>
+  <p style="font-size:13.5px">The 0–100 score is computed <b>upstream</b>; HIGH/LOW bands <b>do not exist upstream</b> — they are defined here:
+  a single global cutoff (default <code>high_min = 60</code>) read from <code>propensity_config.thresholds</code>, tunable with <b>no redeploy</b>.
+  <code>context_builder</code> accepts numeric <code>propensity</code>/<code>lender_propensity</code> in payloads; explicit
+  <code>propensity_band</code>/<code>lender_bands</code> still win.</p>
+
+  <h3>5.2 CONTROL parity — the legacy resolver, ported <span class="badge b-done">DONE · c122574</span></h3>
+  <div class="callout"><b>Key discovery:</b> partner-recommender's legacy serve path is <b>not</b> a static case cascade —
+  it's the <b>PriorityResolver</b>: an ordered rules engine over a <code>priority_rules</code> table
+  (<code>api/services/priority_resolver.py</code>). Faithful parity means reproducing <i>that</i>.</div>
+  <ul style="font-size:13.5px">
+    <li><b><code>engine/legacy_parity.py</code></b> — exact port: rules evaluated by <code>eval_order</code> ascending; <b>first assignment per partner wins</b>; unmatched partners sink last; sort by (assigned, default priority); compress to 1..N.</li>
+    <li><b><code>rows_from_eligibility</code></b> — builds latest-per-partner rows from eligibility payloads (loan-scout's equivalent of the legacy summary_v2 rows).</li>
+    <li><b>Conditions reproduced:</b> <code>attribute</code>, <code>cohort_split</code> (MD5 of mobile: <code>int(md5(mobile),16) % hash_mod == cohort_value</code>), <code>partner_active</code>, <code>all</code>, <code>any</code>. The <code>experiment</code> condition evaluates <b>False</b> — no user-service integration yet (documented gap).</li>
+    <li><b>Flag-gated:</b> when flag <code>legacy_parity_cohort</code> == the assigned cohort_id, that cohort is served via the legacy resolver as flat partner-level slots (level_no=0). Default <code>''</code> = off → fully backward compatible.</li>
+    <li><b>Live-verified:</b> same CONTROL user — engine order <code>MV, KISSHT, GROMO/ZYPE, PREFR</code> (L1) vs parity order <code>PREFR, MV, KISSHT, GROMO</code> (L0); non-CONTROL cohorts untouched. 8 unit tests.</li>
+  </ul>
+  <div class="callout warn"><b>Honest limits before real cutover:</b> load <b>production's actual priority_rules</b>
+  (seed has 2 representative rules only); reconcile the summary_v2 → eligibility field mapping exactly; integrate the
+  user-service so <code>experiment</code>-type rules evaluate. Files intentionally left uncommitted per request.</div>
+</section>
+
+<!-- ============================================== API -->
+<section id="api">
+  <h2>6 · API surface</h2>
+  <p class="muted">Health probes at root (k8s hits the pod directly); domain/admin routes served under the
+  gateway prefix <code>/loan-scout/api/v1</code> (configurable via <code>API_ROOT_PATH</code>) so other services
+  reach loan-scout at a stable <code>/loan-scout/…</code> path; admin routes require <code>x-api-key</code>.</p>
+  <table>
+    <tr><th style="width:390px">Route</th><th>Purpose</th><th style="width:120px">Status</th></tr>
+    <tr><td class="mono">GET /livenessProbe · /readinessProbe</td><td>Kubernetes health</td><td><span class="badge b-done">DONE</span></td></tr>
+    <tr><td class="mono">GET /api/v1/recommendations/{mobile}</td><td>Read a user's current served cascade</td><td><span class="badge b-done">DONE</span></td></tr>
+    <tr><td class="mono">POST /api/v1/admin/build/{mobile}</td><td>Recompute (build) a user's cascade</td><td><span class="badge b-done">DONE</span></td></tr>
+    <tr><td class="mono">GET /api/v1/admin/config/report</td><td>Load + validate the full config snapshot</td><td><span class="badge b-done">DONE</span></td></tr>
+    <tr><td class="mono">POST /api/v1/admin/config/apply</td><td>Transactional batch config write (manager API)</td><td><span class="badge b-done">DONE</span></td></tr>
+    <tr><td class="mono">POST /api/v1/admin/shadow/{mobile}</td><td>Shadow-diff: new engine vs live, no writes</td><td><span class="badge b-done">DONE</span></td></tr>
+    <tr><td class="mono">GET /api/v1/admin/measurement/{experiment}</td><td>Per-cohort approval readout + winner (<code>?success_status=</code> overridable)</td><td><span class="badge b-done">DONE</span></td></tr>
+    <tr><td class="mono">POST /api/v1/admin/outcome/{mobile}</td><td>Write approval/disbursal back onto a served slot</td><td><span class="badge b-done">DONE</span></td></tr>
+    <tr><td class="mono">GET /api/v1/admin/measurement/{level_experiment}</td><td>Readout for <i>level-grain</i> experiments — same endpoint, auto-detects grain via stamped <code>experiment_tags</code></td><td><span class="badge b-done">DONE · 97daabf</span></td></tr>
+  </table>
+
+  <h3>6.1 Manager write-API — validate-before-commit</h3>
+  <p style="font-size:13.5px"><code>POST /api/v1/admin/config/apply</code> takes a <b>list of operations</b>:
+  create/update/retire_cohort, set_control, add/update/remove_level, add/update/remove/<b>move</b>_constituent, set/remove_level_experiment.</p>
+  <pre>one transaction:
+    apply ALL operations
+    reload CascadeConfig
+    validate()
+        ERROR  → raise ConfigValidationError (409 CONFIG_INVALID) → ROLLBACK, nothing written
+        WARN   → commit; warnings returned in the response</pre>
+  <p style="font-size:13.5px">Coupled changes (add a cohort <i>and</i> rebalance weights to 100) go in <b>one batch</b> and are judged as a whole.
+  Live-verified: a valid 4-op batch committed; an invalid batch (weights = 110) returned 409 and wrote <b>nothing</b>.</p>
+</section>
+
+<!-- ============================================== DATA MODEL -->
+<section id="data">
+  <h2>7 · Data model</h2>
+  <div class="cols">
+    <div>
+      <h3>Config tables (what managers edit)</h3>
+      <table>
+        <tr><th>Table</th><th>Role</th></tr>
+        <tr><td class="mono">cascade_cohorts</td><td>Arms: cohort_id, experiment_name, weight, is_control</td></tr>
+        <tr><td class="mono">cascade_levels</td><td>Stages: split_type, split_config, advance_condition, max_constituents</td></tr>
+        <tr><td class="mono">cascade_constituents</td><td>Slots: partner, lender, attribute, propensity_band, weight, gate_spec</td></tr>
+        <tr><td class="mono">cascade_level_experiments</td><td>Overlapping per-level variants (own salt)</td></tr>
+        <tr><td class="mono">partner_attributes</td><td>Attribute variants (e.g. PREFR P1/P2)</td></tr>
+        <tr><td class="mono">propensity_config</td><td>Global HIGH/LOW threshold (tunable live)</td></tr>
+        <tr><td class="mono">priority_rules</td><td>Legacy resolver rules — CONTROL parity <span class="badge b-done">DONE · c122574</span></td></tr>
+        <tr><td class="mono">cascade_feature_flags</td><td><code>cascade_model</code>, <code>cascade_rollout_pct</code>, <code>legacy_parity_cohort</code></td></tr>
+      </table>
+    </div>
+    <div>
+      <h3>Runtime tables (what the service writes)</h3>
+      <table>
+        <tr><th>Table</th><th>Role</th></tr>
+        <tr><td class="mono">experiment_allotments</td><td>Audit log of cohort + level-variant assignments (first write wins)</td></tr>
+        <tr><td class="mono">eligibility_input</td><td>Per-user upstream payloads; newest-per-partner wins at build</td></tr>
+        <tr><td class="mono">recommendations_summary</td><td>Served slots — serve_priority, cohort_id, level_no, constituent_index, <code>experiment_tags</code> (level-grain attribution); outcome fields status / offer_amount / meta</td></tr>
+        <tr><td class="mono">cascade_shadow_diffs</td><td>Persisted shadow-diff results</td></tr>
+      </table>
+      <div class="callout" style="margin-top:14px"><b>Why measurement needs no join:</b> <code>cohort_id</code> (cohort grain)
+      and <code>experiment_tags</code> (level grain) are both stamped on every recommendation row, so approval
+      attribution reads <code>recommendations_summary</code> directly — no allotment join, no user_id↔mobile mismatch.</div>
+    </div>
+  </div>
+
+  <h3>7.1 Schema conventions <span class="muted" style="font-size:12.5px">(updated 2026-07-14)</span></h3>
+  <ul style="font-size:13px">
+    <li><b>Surrogate PK everywhere</b> — <code>id BIGINT GENERATED BY DEFAULT AS IDENTITY</code>; natural keys kept as
+    <code>UNIQUE</code> (they back the <code>ON CONFLICT</code> upserts).</li>
+    <li><b>Integrity in code, not the DB</b> — no FOREIGN KEYS and no CHECK constraints. Cross-table references and value
+    rules (weight ∈ [0,100], <code>split_type</code> enum, <code>max_constituents</code>/<code>constituent_index</code> ≥ 1)
+    are enforced by <code>CascadeConfig.validate()</code> at load, which aborts a bad config before it serves.</li>
+    <li><b>Bounded strings</b> — identifiers/enums/short text are <code>VARCHAR(n)</code>; only JSON blobs stay
+    <code>JSONB</code>.</li>
+    <li><b>Timestamps</b> — <code>created_at</code>/<code>updated_at</code> are
+    <code>TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP</code> (microsecond precision) on every table.</li>
+    <li><b>Served-slot status</b> — <code>recommendations_summary.status</code> defaults to <code>'SERVED'</code>
+    (the <code>serve_status.py</code> lifecycle).</li>
+    <li><b>QA deploy</b> — tables created by <code>scripts/qa_setup_bre_db_cascade_schema.sql</code> in a dedicated
+    <code>cascade</code> schema inside the shared <code>bre_db</code>; service points at it via <code>DB_SCHEMA=cascade</code>.</li>
+  </ul>
+</section>
+
+<!-- ============================================== IMPLEMENTED -->
+<section id="done">
+  <h2>8 · What is implemented (with commits)</h2>
+  <table>
+    <tr><th>Capability</th><th>What it does</th><th style="width:170px">Status</th></tr>
+    <tr><td><b>Core engine + models + repos + routers</b></td>
+        <td>Three-layer engine (gate→split→emit→compact), 9 frozen-dataclass models, one repo per table, recommendations + admin routers, config validation, seed.</td>
+        <td><span class="badge b-done">COMMITTED</span></td></tr>
+    <tr><td><b>Deterministic assignment</b></td>
+        <td>SHA-256 bucketing, sticky allotments, single-active-experiment rule (A1).</td>
+        <td><span class="badge b-done">COMMITTED</span></td></tr>
+    <tr><td><b>Propensity band service</b></td>
+        <td>score→HIGH/LOW via tunable <code>propensity_config</code> cutoff (default 60); wired into context builder.</td>
+        <td><span class="badge b-done">COMMITTED</span></td></tr>
+    <tr><td><b>Level-grain overlapping experiments</b></td>
+        <td>Per-level variants with own salt; split override per user; <code>l2_order_v1</code> MV_FIRST/KISSHT_FIRST seeded.</td>
+        <td><span class="badge b-done">COMMITTED</span></td></tr>
+    <tr><td><b>M4 shadow-diff</b></td>
+        <td>Engine-vs-live diff without writes/allotments; persisted; <code>POST /admin/shadow/{mobile}</code>.</td>
+        <td><span class="badge b-done">COMMITTED · 45f7dd5</span></td></tr>
+    <tr><td><b>Measurement readout</b></td>
+        <td>Per-cohort approval rate, lift-vs-control (pp), winner; grain = distinct mobile; source = Postgres status.</td>
+        <td><span class="badge b-done">COMMITTED · 45f7dd5</span></td></tr>
+    <tr><td><b>Manager config write-API</b></td>
+        <td>Transactional batch <code>/config/apply</code>, validate-before-commit, 409 + rollback on invalid config.</td>
+        <td><span class="badge b-done">COMMITTED · 6da177e</span></td></tr>
+    <tr><td><b>Outcome write-back</b></td>
+        <td><code>/admin/outcome/{mobile}</code> — stamps status/offer_amount/meta on the exact served slot; 404 if never served; closes the A/B loop.</td>
+        <td><span class="badge b-done">COMMITTED · f7e04d1</span></td></tr>
+    <tr><td><b>CONTROL parity</b></td>
+        <td>Ported legacy PriorityResolver; flag-gated per cohort; live-verified order flip; unit tests.</td>
+        <td><span class="badge b-done">COMMITTED · c122574</span></td></tr>
+    <tr><td><b>Gradual rollout (M5/M6)</b></td>
+        <td><code>cascade_rollout_pct</code> (0..100); monotonic ramp via an independent rollout bucket; 4 tests; live-verified 0→100%.</td>
+        <td><span class="badge b-done">COMMITTED · 5ca84e0</span></td></tr>
+    <tr><td><b>Local dev environment</b></td>
+        <td>Postgres <code>loan_scout</code>@5544, schema + dev seed, 60-user dummy-data generator, ~20-request Postman collection with assertions.</td>
+        <td><span class="badge b-done">COMMITTED · c122574</span></td></tr>
+    <tr><td><b>Compute layer (bureau gating + propensity)</b></td>
+        <td>Merged from partner-recommender (PR #4): 9 partner <code>run_checks</code> gates, 3 feature builders, propensity, Mongo/GCS clients — the eligibility <i>input</i> the cascade ranks over.</td>
+        <td><span class="badge b-done">MERGED · 75b0988</span></td></tr>
+    <tr><td><b>Mongo/GCS readiness + partner tests</b></td>
+        <td>GCS readiness leg wired into the health check (mongo already present); per-partner <code>run_checks</code> contract/eligible/ineligible tests (+27).</td>
+        <td><span class="badge b-done">COMMITTED · 523c2b0</span></td></tr>
+    <tr><td><b>Serve-status vocabulary</b></td>
+        <td><code>serve_status.py</code> lifecycle (SERVED→IN_PROCESS→APPROVED/DISBURSED/REJECTED/EXPIRED); slots stamped SERVED at build; measurement counts success statuses only.</td>
+        <td><span class="badge b-done">COMMITTED · 68c4f0f</span></td></tr>
+    <tr><td><b>QA schema hardening</b></td>
+        <td>id-PK everywhere, no FK/CHECK (enforced in <code>validate()</code>), TEXT→VARCHAR, <code>status DEFAULT 'SERVED'</code>, <code>TIMESTAMP(6) DEFAULT CURRENT_TIMESTAMP</code>; <code>cascade</code>-schema QA setup for shared <code>bre_db</code>.</td>
+        <td><span class="badge b-done">COMMITTED · a397a5d · e12d48e</span></td></tr>
+  </table>
+  <div class="callout ok"><b>Verification:</b> 187 tests green. Every capability above was also exercised <b>live</b> against the local
+  loan_scout DB — builds, cohort splits, level-experiment allotments, shadow diffs, a valid + an invalid write-API batch,
+  outcome stamping, the measurement readout, and the parity order flip. The QA DDL was verified on a throwaway Postgres.</div>
+</section>
+
+<!-- ============================================== WHAT'S LEFT -->
+<section id="left">
+  <h2>9 · What is left</h2>
+  <table>
+    <tr><th>Item</th><th>What's needed</th><th style="width:130px">Status</th><th>Why it matters</th></tr>
+    <tr><td><b>Kafka eligibility ingestion</b></td>
+        <td>Consumer for upstream user/eligibility events → upsert <code>eligibility_input</code> → trigger rebuild. Eligibility stays computed <b>upstream</b>; this service only reads/stores/builds.</td>
+        <td><span class="badge b-deferred">DEFERRED</span></td>
+        <td>Without it, eligibility must be inserted manually — the service can't react to new users on its own.</td></tr>
+    <tr><td><b>Production parity data</b></td>
+        <td>Load prod's real <code>priority_rules</code>; reconcile summary_v2→eligibility field mapping; user-service call for <code>experiment</code>-type rules.</td>
+        <td><span class="badge b-todo">NOT STARTED</span></td>
+        <td>Blocks a <i>faithful</i> CONTROL baseline — required before real cutover (§15.1).</td></tr>
+    <tr><td><b>M5/M6 gradual % rollout</b></td>
+        <td><span class="badge b-done">DONE · 5ca84e0</span> — <code>cascade_rollout_pct</code> flag (0..100); build gates on an independent rollout bucket (<code>bucket &lt; pct</code>), so ramping is monotonic (raising % only adds users). Live-verified 0→10→30→60→100%.</td>
+        <td><span class="badge b-done">DONE</span></td>
+        <td>Safe incremental cutover: 1% → 10% → 50% → 100% with rollback at any step.</td></tr>
+    <tr><td><b>Level-experiment measurement</b></td>
+        <td><span class="badge b-done">DONE · 97daabf</span> — closed via the stamping approach: a JSONB <code>experiment_tags</code> column stamps <code>{experiment_name: variant_id}</code> on every served row; the readout groups by <code>experiment_tags -&gt;&gt; name</code>. Same endpoint auto-detects grain. Live-verified.</td>
+        <td><span class="badge b-done">DONE</span></td>
+        <td>Both cohort and level experiments are now fully measurable (rate, lift, winner).</td></tr>
+    <tr><td><b>Manager frontend</b></td>
+        <td>UI over the finished <code>/config/apply</code> backend (cohort builder, weight sliders, level/constituent editors, validation display).</td>
+        <td><span class="badge b-todo">NOT STARTED</span></td>
+        <td>The write-API is the contract; the UI makes it usable by non-engineers.</td></tr>
+    <tr><td><b>Configurable eligibility gating (A2)</b></td>
+        <td>Per-partner eligibility (score / age / DPD / negative-status rules) is now computed by the merged
+        <code>run_checks</code> compute layer (PR #4); the cascade's <code>gate_spec</code> reduces to a thin
+        <code>{"eligible": true}</code> + lender / band check fed by that computed flag.</td>
+        <td><span class="badge b-done">COVERED</span></td>
+        <td>Eligibility logic moved out of the engine into <code>run_checks</code>, so the original A2 concern is
+        resolved. (Those partner rules are still code, not DB-editable — a separate, lower-priority concern.)</td></tr>
+    <tr><td><b>Commit parity + tooling</b></td>
+        <td>CONTROL parity files, Postman collection and <code>seed_dummy_data.py</code> — now committed on the branch.</td>
+        <td><span class="badge b-done">DONE · c122574</span></td>
+        <td>Previously working-tree-only; committed with the parity + tooling batch.</td></tr>
+  </table>
+
+  <h3>9.1 Suggested path to production cutover</h3>
+  <div class="step"><span class="num">1</span><div>Build the <b>Kafka ingestion consumer</b> so eligibility and builds happen automatically.</div></div>
+  <div class="step"><span class="num">2</span><div>Load <b>production priority_rules</b> + field-mapping reconciliation → run <b>shadow-diff at scale</b>; drive the diff rate toward <code>identical</code> for CONTROL.</div></div>
+  <div class="step"><span class="num">3</span><div><b>M5/M6 gradual rollout</b> is done — ramp real traffic (<code>cascade_rollout_pct</code> 1%→100%) with the parity CONTROL as baseline.</div></div>
+  <div class="step"><span class="num">4</span><div>Wire real <b>outcome events</b> from lender integrations into the outcome endpoint.</div></div>
+  <div class="step"><span class="num">5</span><div>Ship the <b>manager frontend</b> — experiment coverage is already complete (cohort <i>and</i> level-grain readouts both live).</div></div>
+</section>
+
+<!-- ============================================== MATRIX -->
+<section id="matrix">
+  <h2>10 · Status matrix (one-glance summary)</h2>
+  <table>
+    <tr><th>Capability</th><th style="width:210px">Status</th></tr>
+    <tr><td>Three-layer engine (cohort / level / constituent)</td><td><span class="badge b-done">DONE · COMMITTED</span></td></tr>
+    <tr><td>Deterministic SHA-256 cohort assignment + sticky allotments</td><td><span class="badge b-done">DONE · COMMITTED</span></td></tr>
+    <tr><td>Level-grain overlapping experiments (own salt)</td><td><span class="badge b-done">DONE · COMMITTED</span></td></tr>
+    <tr><td>Propensity band service (tunable global cutoff)</td><td><span class="badge b-done">DONE · COMMITTED</span></td></tr>
+    <tr><td>M4 shadow-diff (engine vs live, no writes)</td><td><span class="badge b-done">DONE · 45f7dd5</span></td></tr>
+    <tr><td>Measurement readout (approval rate, lift, winner)</td><td><span class="badge b-done">DONE · 45f7dd5</span></td></tr>
+    <tr><td>Manager config write-API (transactional, validate-before-commit)</td><td><span class="badge b-done">DONE · 6da177e</span></td></tr>
+    <tr><td>Outcome write-back (closes the A/B loop)</td><td><span class="badge b-done">DONE · f7e04d1</span></td></tr>
+    <tr><td>CONTROL parity (legacy PriorityResolver port, flag-gated)</td><td><span class="badge b-done">DONE · c122574</span></td></tr>
+    <tr><td>M5/M6 gradual % rollout (cascade_rollout_pct, monotonic)</td><td><span class="badge b-done">DONE · 5ca84e0</span></td></tr>
+    <tr><td>Postman collection + dummy-data generator + local DB</td><td><span class="badge b-done">DONE · c122574</span></td></tr>
+    <tr><td>Compute layer merged (bureau gating + propensity, PR #4)</td><td><span class="badge b-done">MERGED · 75b0988</span></td></tr>
+    <tr><td>Mongo/GCS readiness + per-partner run_checks tests</td><td><span class="badge b-done">DONE · 523c2b0</span></td></tr>
+    <tr><td>Serve-status vocabulary (SERVED lifecycle)</td><td><span class="badge b-done">DONE · 68c4f0f</span></td></tr>
+    <tr><td>QA schema hardening (id-PK, no FK/CHECK, VARCHAR, TIMESTAMP(6))</td><td><span class="badge b-done">DONE · a397a5d · e12d48e</span></td></tr>
+    <tr><td>Cascade-schema isolation for shared bre_db (DB_SCHEMA)</td><td><span class="badge b-done">DONE</span></td></tr>
+    <tr><td>User-landing Track 1 — bureau precompute pipeline (POST /admin/recommend)</td><td><span class="badge b-done">DONE</span></td></tr>
+    <tr><td>User-landing Track 2 — no-source fallback (RAM/CREDITSEA/GROMO)</td><td><span class="badge b-done">DONE</span></td></tr>
+    <tr><td>Computed eligibility in-service (eligible-flag gates)</td><td><span class="badge b-done">DONE</span></td></tr>
+    <tr><td>No-source Kafka onboarding consumer (bachatt_user_created → persist)</td><td><span class="badge b-done">DONE</span></td></tr>
+    <tr><td>Bureau precompute trigger — daily cron / POST (Kafka N/A; batch by date)</td><td><span class="badge b-done">BY DESIGN</span></td></tr>
+    <tr><td>No-source auto-trigger — Kafka user_created consumer</td><td><span class="badge b-done">DONE</span></td></tr>
+    <tr><td>Production priority_rules + field mapping + user-service (real parity)</td><td><span class="badge b-todo">NOT STARTED</span></td></tr>
+    <tr><td>Level-experiment measurement readout (stamped experiment_tags)</td><td><span class="badge b-done">DONE · 97daabf</span></td></tr>
+    <tr><td>Manager frontend</td><td><span class="badge b-todo">NOT STARTED</span></td></tr>
+    <tr><td>Configurable eligibility gating (A2) — eligibility in run_checks; gate_spec thin</td><td><span class="badge b-done">COVERED</span></td></tr>
+  </table>
+</section>
+
+</main>
+<footer>Updated 2026-07-14 from the kushal/cascade-integration working tree · 210 tests passing · loan-scout / Cascade Recommendation Service</footer>
+</body>
+</html>

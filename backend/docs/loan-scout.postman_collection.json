@@ -1,0 +1,474 @@
+{
+  "info": {
+    "name": "Loan Scout — Full API (all flows)",
+    "_postman_id": "b3a1c2d4-0000-4a00-9000-loanscoutfull1",
+    "description": "End-to-end tests for every loan-scout endpoint and flow.\n\nBase URL: {{baseUrl}} (serve/admin under /loan-scout/api/v1; health probes at the service ROOT).\nAuth header: x-api-key: {{apiKey}} (missing -> 422, wrong -> 401, API_KEY unset on server -> 503).\n\nSet the collection variables first:\n- bureauMobile   : a mobile WITH a real bureau cascade\n- noSourceMobile : a mobile with NO bureau rows (no-source)\n- userId         : a user_id present in raw_report + users table\n- insertedAt     : bureau dump date (YYYY-MM-DD)\n- experiment     : a cohort experiment name that exists in cascade_cohorts (for measurement)\n\nInert-until-configured: without USER_DB_*/PI_DB_*/REDIS_* the serve output matches the pre-integration behaviour. Some async jobs need a moment before GET /admin/jobs/{job_id} shows final detail.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "https://partner-recommender-qa.bachatt.app" },
+    { "key": "apiKey", "value": "REPLACE_WITH_API_KEY" },
+    { "key": "bureauMobile", "value": "9990001002" },
+    { "key": "noSourceMobile", "value": "8887776666" },
+    { "key": "userId", "value": "1002" },
+    { "key": "insertedAt", "value": "2026-07-16" },
+    { "key": "experiment", "value": "cascade_cohort_v1" },
+    { "key": "jobId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "0. Health",
+      "item": [
+        {
+          "name": "Liveness (root, no auth) -> 200",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/livenessProbe", "host": ["{{baseUrl}}"], "path": ["livenessProbe"] },
+            "description": "Process up (no deps). Expect 200 {\"status\":\"ok\"}."
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "pm.test('status ok', () => pm.expect(pm.response.json().status).to.eql('ok'));"
+          ] } } ]
+        },
+        {
+          "name": "Readiness -> db ok, no non-critical deps in checks",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/readinessProbe", "host": ["{{baseUrl}}"], "path": ["readinessProbe"] },
+            "description": "Gates on Postgres only. Expect ready=true, checks.db.status='ok'. PROVES user_db/pi_db/redis are NOT on the readiness path (can't stall the probe)."
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "const b = pm.response.json();",
+            "pm.test('ready', () => pm.expect(b.ready).to.be.true);",
+            "pm.test('db ok', () => pm.expect(b.checks.db.status).to.eql('ok'));",
+            "pm.test('no user_db/pi_db/redis in readiness', () => { ['user_db','pi_db','redis'].forEach(k => pm.expect(b.checks).to.not.have.property(k)); });"
+          ] } } ]
+        },
+        {
+          "name": "/health mirrors readiness",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/health", "host": ["{{baseUrl}}"], "path": ["health"] }, "description": "Same payload as /readinessProbe." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "pm.test('ready', () => pm.expect(pm.response.json().ready).to.be.true);"
+          ] } } ]
+        },
+        {
+          "name": "/api/v1/health (ELB path) mirrors readiness",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/api/v1/health", "host": ["{{baseUrl}}"], "path": ["api","v1","health"] }, "description": "ELB health path — same readiness logic." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "pm.test('has checks', () => pm.expect(pm.response.json()).to.have.property('checks'));"
+          ] } } ]
+        },
+        {
+          "name": "/health/redis (dedicated, off readiness)",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/health/redis", "host": ["{{baseUrl}}"], "path": ["health","redis"] }, "description": "Redis serve-cache connectivity. ok | not_configured | error." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "pm.test('has status', () => pm.expect(['ok','not_configured','not_connected','error']).to.include(pm.response.json().status));"
+          ] } } ]
+        },
+        {
+          "name": "/health/user-db (dedicated, off readiness)",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/health/user-db", "host": ["{{baseUrl}}"], "path": ["health","user-db"] }, "description": "Reads users table (soft_pull user_id->mobile source). ok | not_configured | error." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "pm.test('has status', () => pm.expect(['ok','not_configured','error']).to.include(pm.response.json().status));"
+          ] } } ]
+        },
+        {
+          "name": "/health/pi-db (dedicated, off readiness)",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/health/pi-db", "host": ["{{baseUrl}}"], "path": ["health","pi-db"] }, "description": "PI gating DB connectivity. ok | not_configured | error." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "pm.test('has status', () => pm.expect(['ok','not_configured','error']).to.include(pm.response.json().status));"
+          ] } } ]
+        }
+      ]
+    },
+    {
+      "name": "1. Auth (negative)",
+      "item": [
+        {
+          "name": "Missing x-api-key -> 422",
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/config/report", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","config","report"] }, "description": "verify_api_key uses Header(...) (required) -> missing -> 422." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('422', () => pm.response.to.have.status(422));" ] } } ]
+        },
+        {
+          "name": "Wrong x-api-key -> 401",
+          "request": { "method": "GET", "header": [ { "key": "x-api-key", "value": "not-the-key" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/config/report", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","config","report"] }, "description": "Bad key -> UnauthorizedError -> 401." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('401', () => pm.response.to.have.status(401));" ] } } ]
+        }
+      ]
+    },
+    {
+      "name": "2. Serve — user landing",
+      "item": [
+        {
+          "name": "Bureau user -> ordered slots, not NO_SOURCE",
+          "request": { "method": "GET", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/recommendations/{{bureauMobile}}?user_id={{userId}}", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","recommendations","{{bureauMobile}}"], "query": [ { "key": "user_id", "value": "{{userId}}" } ] }, "description": "Reads persisted recommendations_summary (with PI gating if configured). Real cohort, ordered by serve_priority." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "const b = pm.response.json();",
+            "pm.test('has slots', () => pm.expect(b.slots.length).to.be.above(0));",
+            "pm.test('not no-source', () => pm.expect(b.slots.every(s => s.cohort_id !== 'NO_SOURCE')).to.be.true);",
+            "pm.test('sorted by serve_priority', () => { const p = b.slots.map(s=>s.serve_priority); pm.expect(p).to.eql([...p].sort((a,c)=>a-c)); });"
+          ] } } ]
+        },
+        {
+          "name": "No-source user -> NO_SOURCE set (RAM/CS/GROMO, no KISSHT/PAISABOXX)",
+          "request": { "method": "GET", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/recommendations/{{noSourceMobile}}?user_id=9001", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","recommendations","{{noSourceMobile}}"], "query": [ { "key": "user_id", "value": "9001" } ] }, "description": "No bureau rows -> served set = MONEYVIEW + RAM_FINCORP + CREDITSEA + GROMO, cohort NO_SOURCE. KISSHT/PAISABOXX never served. Never a 404." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200 (fallback, not 404)', () => pm.response.to.have.status(200));",
+            "const b = pm.response.json();",
+            "const ps = b.slots.map(s => s.partner);",
+            "pm.test('all NO_SOURCE', () => pm.expect(b.slots.every(s => s.cohort_id === 'NO_SOURCE')).to.be.true);",
+            "pm.test('has RAM_FINCORP/CREDITSEA/GROMO', () => ['RAM_FINCORP','CREDITSEA','GROMO'].forEach(p => pm.expect(ps).to.include(p)));",
+            "pm.test('has MONEYVIEW', () => pm.expect(ps).to.include('MONEYVIEW'));",
+            "pm.test('drops KISSHT/PAISABOXX', () => ['KISSHT','PAISABOXX'].forEach(p => pm.expect(ps).to.not.include(p)));",
+            "pm.test('gap-free serve_priority', () => { const pr = b.slots.map(s=>s.serve_priority); pm.expect(pr).to.eql(pr.map((_,i)=>i+1)); });"
+          ] } } ]
+        },
+        {
+          "name": "No-source A/B — RAM-first arm reachable (vary user_id)",
+          "request": { "method": "GET", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/recommendations/{{noSourceMobile}}?user_id=3", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","recommendations","{{noSourceMobile}}"], "query": [ { "key": "user_id", "value": "3" } ] }, "description": "Different user_ids land in different ordering arms (MV↔RAM 30%, CS↔GROMO 30%), decided by the local SHA-256 hash. Deterministic + sticky per user_id. Informational — logs the order." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "const order = pm.response.json().slots.map(s => s.partner);",
+            "console.log('no-source order for user_id=3:', order.join(', '));",
+            "pm.test('first is MONEYVIEW or RAM_FINCORP', () => pm.expect(['MONEYVIEW','RAM_FINCORP']).to.include(order[0]));"
+          ] } } ]
+        },
+        {
+          "name": "Current-best — bureau",
+          "request": { "method": "GET", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/current-best-partner/{{bureauMobile}}?user_id={{userId}}", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","current-best-partner","{{bureauMobile}}"], "query": [ { "key": "user_id", "value": "{{userId}}" } ] }, "description": "Single best partner (lowest serve_priority live slot after gating)." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "const b = pm.response.json();",
+            "pm.test('has partner', () => pm.expect(b.partner).to.be.a('string'));"
+          ] } } ]
+        },
+        {
+          "name": "Current-best — no-source (first slot)",
+          "request": { "method": "GET", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/current-best-partner/{{noSourceMobile}}?user_id=9001", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","current-best-partner","{{noSourceMobile}}"], "query": [ { "key": "user_id", "value": "9001" } ] }, "description": "No-source -> first slot of the computed set." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "pm.test('has partner', () => pm.expect(pm.response.json().partner).to.be.a('string'));"
+          ] } } ]
+        },
+        {
+          "name": "Deprecated PATCH status -> deprecated:true",
+          "request": { "method": "PATCH", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/recommendations/status", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","recommendations","status"] }, "description": "No-op kept for partner-recommender compatibility." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "pm.test('deprecated', () => pm.expect(pm.response.json().deprecated).to.be.true);"
+          ] } } ]
+        },
+        {
+          "name": "Deprecated PATCH bulk-status -> deprecated:true",
+          "request": { "method": "PATCH", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/recommendations/bulk-status", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","recommendations","bulk-status"] }, "description": "No-op." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "pm.test('deprecated', () => pm.expect(pm.response.json().deprecated).to.be.true);"
+          ] } } ]
+        }
+      ]
+    },
+    {
+      "name": "3. Bureau precompute (soft_pull / scrub)",
+      "item": [
+        {
+          "name": "3.1 recommend soft_pull (background) -> 202 + save jobId",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/recommend", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","recommend"] }, "body": { "mode": "raw", "raw": "{\n  \"inserted_at\": \"{{insertedAt}}\",\n  \"bureau_type\": \"soft_pull\",\n  \"wait\": false\n}" }, "description": "Batched precompute: pages raw_report by user_id, resolves user_id->mobile via USER_DB, builds mobile-keyed masters, eligibility -> ingest -> cascade. Returns 202 + job_id (saved to {{jobId}})." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('202', () => pm.response.to.have.status(202));",
+            "const b = pm.response.json();",
+            "pm.test('has job_id', () => pm.expect(b.job_id).to.be.a('string'));",
+            "pm.collectionVariables.set('jobId', b.job_id);",
+            "pm.test('status accepted', () => pm.expect(b.status).to.eql('accepted'));"
+          ] } } ]
+        },
+        {
+          "name": "3.2 poll job -> mobile_source == user_db (run after job completes)",
+          "request": { "method": "GET", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/jobs/{{jobId}}", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","jobs","{{jobId}}"] }, "description": "THE mobile-fix verification. When completed, detail carries {customers, eligibility_rows, built, processed_users, mobiles_resolved, mobile_source, summary}. Expect mobile_source='user_db' and mobiles_resolved ~= processed_users. If still running, re-run after a moment." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "const b = pm.response.json();",
+            "console.log('job status:', b.status, '| detail:', JSON.stringify(b.detail));",
+            "if (b.status === 'completed') {",
+            "  pm.test('mobile_source is user_db (or xml_fallback if USER_DB off)', () => pm.expect(['user_db','xml_fallback']).to.include(b.detail.mobile_source));",
+            "  pm.test('has processed_users', () => pm.expect(b.detail).to.have.property('processed_users'));",
+            "} else { pm.test.skip('job not completed yet — re-run this request'); }"
+          ] } } ]
+        },
+        {
+          "name": "3.3 recommend soft_pull inline (wait=true, small dumps)",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/recommend", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","recommend"] }, "body": { "mode": "raw", "raw": "{\n  \"inserted_at\": \"{{insertedAt}}\",\n  \"bureau_type\": \"soft_pull\",\n  \"wait\": true\n}" }, "description": "Runs inline and returns counts. Expect status='completed' with customers/eligibility_rows/built." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "const b = pm.response.json();",
+            "pm.test('completed', () => pm.expect(b.status).to.eql('completed'));",
+            "pm.test('has counts', () => { pm.expect(b).to.have.property('customers'); pm.expect(b).to.have.property('built'); });"
+          ] } } ]
+        },
+        {
+          "name": "3.4 recommend bad bureau_type (wait=true) -> >=400",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/recommend", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","recommend"] }, "body": { "mode": "raw", "raw": "{\n  \"inserted_at\": \"{{insertedAt}}\",\n  \"bureau_type\": \"nonsense\",\n  \"wait\": true\n}" }, "description": "Invalid bureau_type -> 400." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('rejected (>=400)', () => pm.expect(pm.response.code).to.be.at.least(400));" ] } } ]
+        }
+      ]
+    },
+    {
+      "name": "4. Single-user (trigger / onboard / build)",
+      "item": [
+        {
+          "name": "4.1 trigger-user -> build one user's soft_pull cascade",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/trigger-user", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","trigger-user"] }, "body": { "mode": "raw", "raw": "{\n  \"user_id\": \"{{userId}}\",\n  \"mobile\": \"{{bureauMobile}}\",\n  \"bureau_type\": \"soft_pull\"\n}" }, "description": "Builds ONE user from their latest raw_report, keyed by the request mobile (authoritative). 200 with counts, or 404 if the user has no soft_pull report." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200 or 404 (no report)', () => pm.expect([200,404]).to.include(pm.response.code));",
+            "if (pm.response.code === 200) { const b = pm.response.json(); pm.test('keyed by request mobile', () => pm.expect(b.mobile).to.eql(pm.collectionVariables.get('bureauMobile'))); pm.test('has built', () => pm.expect(b).to.have.property('built')); }"
+          ] } } ]
+        },
+        {
+          "name": "4.2 trigger-user non-soft_pull -> 400",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/trigger-user", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","trigger-user"] }, "body": { "mode": "raw", "raw": "{\n  \"user_id\": \"{{userId}}\",\n  \"mobile\": \"{{bureauMobile}}\",\n  \"bureau_type\": \"scrub\"\n}" }, "description": "trigger-user supports soft_pull only -> 400." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('400', () => pm.response.to.have.status(400));" ] } } ]
+        },
+        {
+          "name": "4.3 onboard-user -> onboarded | skipped_existing",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/onboard-user", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","onboard-user"] }, "body": { "mode": "raw", "raw": "{\n  \"mobile\": \"{{noSourceMobile}}\",\n  \"user_id\": \"{{userId}}\"\n}" }, "description": "Onboards one no-bureau user (persists [MONEYVIEW, KISSHT, PAISABOXX]). Idempotent — second call returns skipped_existing." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "pm.test('status', () => pm.expect(['onboarded','skipped_existing']).to.include(pm.response.json().status));"
+          ] } } ]
+        },
+        {
+          "name": "4.4 build/{mobile} -> rebuild from eligibility_input",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/build/{{bureauMobile}}", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","build","{{bureauMobile}}"] }, "body": { "mode": "raw", "raw": "{\n  \"user_id\": \"{{userId}}\"\n}" }, "description": "Rebuild one mobile's cascade from existing eligibility_input. Expect built + slots (or built=false if the cascade kill switch is off)." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "const b = pm.response.json();",
+            "pm.test('has built flag', () => pm.expect(b).to.have.property('built'));"
+          ] } } ]
+        }
+      ]
+    },
+    {
+      "name": "5. Backfills (async)",
+      "item": [
+        {
+          "name": "5.1 backfill/no-source (needs USER_DB) -> 202 or 400",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/backfill/no-source", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","backfill","no-source"] }, "description": "Persist the no-source set for EVERY user in the user DB. 202 + job_id when USER_DB set; 400 if not configured." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('202 or 400', () => pm.expect([202,400]).to.include(pm.response.code));" ] } } ]
+        },
+        {
+          "name": "5.2 backfill/pincode -> 202",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/backfill/pincode", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","backfill","pincode"] }, "body": { "mode": "raw", "raw": "{\n  \"partner\": \"MONEYVIEW\",\n  \"sources\": [\"soft_pull\"]\n}" }, "description": "Re-check pincode for a partner's eligible users; drop failures. scrub/papq also need pincode_inserted_at." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('202', () => pm.response.to.have.status(202));", "pm.test('job_id', () => pm.expect(pm.response.json().job_id).to.be.a('string'));" ] } } ]
+        },
+        {
+          "name": "5.3 backfill/summary-migration -> 202",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/backfill/summary-migration", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","backfill","summary-migration"] }, "body": { "mode": "raw", "raw": "{\n  \"skip_existing\": true\n}" }, "description": "Bulk (re)build recommendations_summary from eligibility_input." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('202', () => pm.response.to.have.status(202));" ] } } ]
+        },
+        {
+          "name": "5.4 backfill/user-id-backfill -> 202",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/backfill/user-id-backfill", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","backfill","user-id-backfill"] }, "body": { "mode": "raw", "raw": "{\n  \"mode\": \"mobile-fetch\"\n}" }, "description": "mode=mobile-fetch dumps distinct mobiles; mode=backfill merges a mobile,user_id CSV (needs blob_path)." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('202', () => pm.response.to.have.status(202));" ] } } ]
+        }
+      ]
+    },
+    {
+      "name": "6. Ingest (papq / migration)",
+      "item": [
+        {
+          "name": "6.1 ingest papq -> 202",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/ingest/papq", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","ingest","papq"] }, "body": { "mode": "raw", "raw": "{\n  \"gcs_path\": \"bucket/folder/papq_moneyview.csv\",\n  \"partner\": \"MONEYVIEW\",\n  \"build\": true\n}" }, "description": "Pre-approved offers CSV/TXT -> eligibility_input (+ optional cascade rebuild). 202 + job_id." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('202', () => pm.response.to.have.status(202));", "pm.test('mode papq', () => pm.expect(pm.response.json().mode).to.eql('papq'));" ] } } ]
+        },
+        {
+          "name": "6.2 ingest migration -> 202",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/ingest/migration", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","ingest","migration"] }, "body": { "mode": "raw", "raw": "{\n  \"gcs_path\": \"bucket/folder/mv_v2.txt\",\n  \"partner\": \"MONEYVIEW\",\n  \"build\": true\n}" }, "description": "partner_recommendations_v2 TXT (tab-delimited); partner required. 202 + job_id." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('202', () => pm.response.to.have.status(202));", "pm.test('mode migration', () => pm.expect(pm.response.json().mode).to.eql('migration'));" ] } } ]
+        },
+        {
+          "name": "6.3 ingest bogus mode -> 400",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/ingest/bogus", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","ingest","bogus"] }, "body": { "mode": "raw", "raw": "{\n  \"gcs_path\": \"x/y.csv\"\n}" }, "description": "Invalid mode -> 400." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('400', () => pm.response.to.have.status(400));" ] } } ]
+        }
+      ]
+    },
+    {
+      "name": "7. Outcome & Measurement",
+      "item": [
+        {
+          "name": "7.1 outcome APPROVED -> updated | 404",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/outcome/{{bureauMobile}}", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","outcome","{{bureauMobile}}"] }, "body": { "mode": "raw", "raw": "{\n  \"partner\": \"MONEYVIEW\",\n  \"status\": \"APPROVED\",\n  \"offer_amount\": 50000\n}" }, "description": "Stamp an outcome onto a served slot. 200 {updated:true, cohort_id, serve_priority, status}; 404 if that slot was never served." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200 or 404', () => pm.expect([200,404]).to.include(pm.response.code));",
+            "if (pm.response.code === 200) pm.test('updated', () => pm.expect(pm.response.json().updated).to.be.true);"
+          ] } } ]
+        },
+        {
+          "name": "7.2 measurement {experiment} -> control + winner",
+          "request": { "method": "GET", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/measurement/{{experiment}}", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","measurement","{{experiment}}"] }, "description": "Per-cohort approval rate vs control. Expect control_cohort_id, winner_cohort_id, cohorts[] with approval_rate + lift_vs_control." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "const b = pm.response.json();",
+            "pm.test('has cohorts', () => pm.expect(b.cohorts.length).to.be.above(0));"
+          ] } } ]
+        },
+        {
+          "name": "7.3 measurement unknown -> 404",
+          "request": { "method": "GET", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/measurement/no_such_experiment", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","measurement","no_such_experiment"] }, "description": "Experiment not in cascade_cohorts -> 404." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('404', () => pm.response.to.have.status(404));" ] } } ]
+        }
+      ]
+    },
+    {
+      "name": "8. Cascade config",
+      "item": [
+        {
+          "name": "8.1 config/report -> ok",
+          "request": { "method": "GET", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/config/report", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","config","report"] }, "description": "Validation snapshot: cohorts, experiments[], issues[], ok." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "pm.test('ok flag present', () => pm.expect(pm.response.json()).to.have.property('ok'));"
+          ] } } ]
+        },
+        {
+          "name": "8.2 shadow/{mobile} -> ran",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/shadow/{{bureauMobile}}", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","shadow","{{bureauMobile}}"] }, "body": { "mode": "raw", "raw": "{\n  \"user_id\": \"{{userId}}\"\n}" }, "description": "Preview what a rebuild WOULD produce vs the live cascade (no write). Returns {ran, identical, added, removed, reordered}. Bypasses the kill switch by design." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "pm.test('ran', () => pm.expect(pm.response.json().ran).to.be.true);"
+          ] } } ]
+        },
+        {
+          "name": "8.3 config/apply (example: retire a cohort) -> applied",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/config/apply", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","config","apply"] }, "body": { "mode": "raw", "raw": "{\n  \"operations\": [\n    { \"op\": \"retire_cohort\", \"cohort_id\": \"SOME_COHORT\" }\n  ]\n}" }, "description": "Manager self-service config write (atomic, re-validated). 200 {applied, ok, warnings[]}; 409 CONFIG_INVALID if the result would be invalid (nothing written). Use a real cohort_id." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200 or 409 (invalid)', () => pm.expect([200,409]).to.include(pm.response.code));"
+          ] } } ]
+        }
+      ]
+    },
+    {
+      "name": "9. Jobs & ops",
+      "item": [
+        {
+          "name": "9.1 jobs/trigger stale_expiry -> 202",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/jobs/trigger", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","jobs","trigger"] }, "body": { "mode": "raw", "raw": "{\n  \"job_type\": \"stale_expiry\"\n}" }, "description": "Manually fire a scheduled job (stale-offer expiry). 202 + job_id." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('202', () => pm.response.to.have.status(202));" ] } } ]
+        },
+        {
+          "name": "9.2 disk -> local staging info",
+          "request": { "method": "GET", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/disk", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","disk"] }, "description": "Files under LOCAL_BASE_DIR (DATA_SOURCE=local). Ops helper." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('200', () => pm.response.to.have.status(200));" ] } } ]
+        }
+      ]
+    },
+    {
+      "name": "10. Admin ops — cohort/level config (self-contained)",
+      "description": "Exercises every /admin/config/apply operation on a THROWAWAY cohort (QA_TEST_COHORT) in an isolated experiment (qa_test_experiment), so live cohorts are untouched. Run in order — it creates, mutates, inspects, then retires. config/apply is ATOMIC + re-validated: an op that would leave the config invalid returns 409 CONFIG_INVALID and writes nothing.",
+      "item": [
+        {
+          "name": "10.0 config/report — baseline cohort count",
+          "request": { "method": "GET", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/config/report", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","config","report"] }, "description": "Snapshot before the ops." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "pm.collectionVariables.set('baselineCohorts', String(pm.response.json().cohorts));",
+            "console.log('baseline cohorts:', pm.response.json().cohorts, '| experiments:', JSON.stringify(pm.response.json().experiments));"
+          ] } } ]
+        },
+        {
+          "name": "10.1 create_cohort + add_level + add_constituent (one atomic batch)",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/config/apply", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","config","apply"] }, "body": { "mode": "raw", "raw": "{\n  \"operations\": [\n    { \"op\": \"create_cohort\", \"cohort_id\": \"QA_TEST_COHORT\", \"experiment_name\": \"qa_test_experiment\", \"weight\": 100, \"is_control\": true, \"label\": \"qa throwaway\" },\n    { \"op\": \"add_level\", \"cohort_id\": \"QA_TEST_COHORT\", \"level_no\": 1, \"split_type\": \"weighted\" },\n    { \"op\": \"add_constituent\", \"cohort_id\": \"QA_TEST_COHORT\", \"level_no\": 1, \"partner\": \"MONEYVIEW\" }\n  ]\n}" }, "description": "Creates a complete valid cohort in one transaction: a sole control cohort at 100% in a new experiment, with L1 (weighted) holding MONEYVIEW. Expect applied=3, ok=true." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "const b = pm.response.json();",
+            "pm.test('ok', () => pm.expect(b.ok).to.be.true);",
+            "pm.test('applied 3', () => pm.expect(b.applied).to.eql(3));"
+          ] } } ]
+        },
+        {
+          "name": "10.2 update_cohort — relabel",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/config/apply", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","config","apply"] }, "body": { "mode": "raw", "raw": "{\n  \"operations\": [\n    { \"op\": \"update_cohort\", \"cohort_id\": \"QA_TEST_COHORT\", \"label\": \"qa throwaway v2\", \"notes\": \"edited via config/apply\" }\n  ]\n}" }, "description": "Update cohort metadata. Expect applied=1, ok=true." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "pm.test('ok', () => pm.expect(pm.response.json().ok).to.be.true);"
+          ] } } ]
+        },
+        {
+          "name": "10.3 set_control — reassert control on the experiment",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/config/apply", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","config","apply"] }, "body": { "mode": "raw", "raw": "{\n  \"operations\": [\n    { \"op\": \"set_control\", \"experiment_name\": \"qa_test_experiment\", \"cohort_id\": \"QA_TEST_COHORT\" }\n  ]\n}" }, "description": "Moves the control flag to the named cohort for an experiment (clears it from the others). Expect ok=true." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "pm.test('ok', () => pm.expect(pm.response.json().ok).to.be.true);"
+          ] } } ]
+        },
+        {
+          "name": "10.4 add another constituent + update_constituent",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/config/apply", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","config","apply"] }, "body": { "mode": "raw", "raw": "{\n  \"operations\": [\n    { \"op\": \"add_constituent\", \"cohort_id\": \"QA_TEST_COHORT\", \"level_no\": 1, \"partner\": \"CREDITSEA\" },\n    { \"op\": \"update_constituent\", \"cohort_id\": \"QA_TEST_COHORT\", \"level_no\": 1, \"constituent_index\": 1, \"propensity_band\": \"HIGH\" }\n  ]\n}" }, "description": "Add CREDITSEA to L1, then set a propensity_band on constituent index 1. Expect applied=2, ok=true." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "pm.test('ok', () => pm.expect(pm.response.json().ok).to.be.true);"
+          ] } } ]
+        },
+        {
+          "name": "10.5 add_level 2 + move_constituent to L2",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/config/apply", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","config","apply"] }, "body": { "mode": "raw", "raw": "{\n  \"operations\": [\n    { \"op\": \"add_level\", \"cohort_id\": \"QA_TEST_COHORT\", \"level_no\": 2, \"split_type\": \"fixed\" },\n    { \"op\": \"move_constituent\", \"cohort_id\": \"QA_TEST_COHORT\", \"level_no\": 1, \"constituent_index\": 2, \"to_level\": 2 }\n  ]\n}" }, "description": "Add L2 (fixed) and move CREDITSEA (index 2) from L1 to L2. Expect ok=true." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "pm.test('ok', () => pm.expect(pm.response.json().ok).to.be.true);"
+          ] } } ]
+        },
+        {
+          "name": "10.6 set_level_experiment on L1 (variant ordering)",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/config/apply", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","config","apply"] }, "body": { "mode": "raw", "raw": "{\n  \"operations\": [\n    { \"op\": \"set_level_experiment\", \"cohort_id\": \"QA_TEST_COHORT\", \"level_no\": 1, \"variants\": [\n        { \"variant_id\": \"A\", \"experiment_name\": \"qa_l1_order\", \"weight\": 50, \"is_control\": true, \"split_type\": \"weighted\" },\n        { \"variant_id\": \"B\", \"experiment_name\": \"qa_l1_order\", \"weight\": 50, \"split_type\": \"weighted\" }\n    ] }\n  ]\n}" }, "description": "Attach a 50/50 level experiment to L1 (variants override the level split for the assigned user). Expect ok=true (weights must sum to 100)." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200 or 409 (validation)', () => pm.expect([200,409]).to.include(pm.response.code));",
+            "if (pm.response.code === 200) pm.test('ok', () => pm.expect(pm.response.json().ok).to.be.true);",
+            "else console.log('409 issues:', JSON.stringify(pm.response.json()));"
+          ] } } ]
+        },
+        {
+          "name": "10.7 remove_level_experiment on L1",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/config/apply", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","config","apply"] }, "body": { "mode": "raw", "raw": "{\n  \"operations\": [\n    { \"op\": \"remove_level_experiment\", \"cohort_id\": \"QA_TEST_COHORT\", \"level_no\": 1 }\n  ]\n}" }, "description": "Detach the level experiment from L1." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));"
+          ] } } ]
+        },
+        {
+          "name": "10.8 config/report — QA_TEST_COHORT now present",
+          "request": { "method": "GET", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/config/report", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","config","report"] }, "description": "The throwaway experiment appears; cohort count went up by 1 vs baseline." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200', () => pm.response.to.have.status(200));",
+            "const b = pm.response.json();",
+            "pm.test('experiment present', () => pm.expect(b.experiments).to.include('qa_test_experiment'));",
+            "pm.test('cohort count +1', () => pm.expect(b.cohorts).to.eql(Number(pm.collectionVariables.get('baselineCohorts')) + 1));"
+          ] } } ]
+        },
+        {
+          "name": "10.9 CLEANUP — retire_cohort QA_TEST_COHORT",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/config/apply", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","config","apply"] }, "body": { "mode": "raw", "raw": "{\n  \"operations\": [\n    { \"op\": \"retire_cohort\", \"cohort_id\": \"QA_TEST_COHORT\" }\n  ]\n}" }, "description": "Deactivates the throwaway cohort (is_active=0) so config returns to baseline. ALWAYS run this to clean up." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200 or 409', () => pm.expect([200,409]).to.include(pm.response.code));",
+            "if (pm.response.code === 409) console.log('retire blocked by validation:', JSON.stringify(pm.response.json()));"
+          ] } } ]
+        },
+        {
+          "name": "10.10 NEGATIVE — create_cohort missing weight -> error",
+          "request": { "method": "POST", "header": [ { "key": "x-api-key", "value": "{{apiKey}}" }, { "key": "Content-Type", "value": "application/json" } ], "url": { "raw": "{{baseUrl}}/loan-scout/api/v1/admin/config/apply", "host": ["{{baseUrl}}"], "path": ["loan-scout","api","v1","admin","config","apply"] }, "body": { "mode": "raw", "raw": "{\n  \"operations\": [\n    { \"op\": \"create_cohort\", \"cohort_id\": \"QA_BAD\", \"experiment_name\": \"qa_test_experiment\" }\n  ]\n}" }, "description": "Missing required 'weight' -> _require raises -> error (>=400). Nothing is written." },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('rejected (>=400)', () => pm.expect(pm.response.code).to.be.at.least(400));"
+          ] } } ]
+        }
+      ]
+    }
+  ]
+}
