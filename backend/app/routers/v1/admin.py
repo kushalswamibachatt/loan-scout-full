@@ -644,7 +644,8 @@ async def config_apply(
                         levels_list = cascades[0]["levels"]
                         for idx, l in enumerate(levels_list):
                             lvl_no = idx + 1
-                            split_type = l.get("basis", "Fixed")
+                            raw_basis = l.get("basis") or "fixed"
+                            split_type = raw_basis.lower()
                             await conn.execute(
                                 """
                                 INSERT INTO cascade_levels (cohort_id, level_no, split_type, split_config, advance_condition, is_active)

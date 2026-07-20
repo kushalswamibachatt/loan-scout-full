@@ -3,8 +3,7 @@ import path from "path";
 
 const nextConfig: NextConfig = {
   output: "standalone",
-  // Pin the workspace root (a stray lockfile in $HOME otherwise confuses inference).
-  turbopack: { root: path.join(__dirname) },
+  turbopack: { root: path.resolve(__dirname) },
 };
 
 export default nextConfig;
