@@ -65,7 +65,7 @@ async def test_hades_endpoints():
             assert res.status_code == 200
             switches = res.json()
             assert len(switches) == 1
-            assert switches[0]["partner"] == "Prefr"
+            assert switches[0]["partner"] == "PREFR"
 
             # Test GET /admin/audit
             res = await client.get(f"{base_path}/admin/audit", headers=headers)
@@ -74,5 +74,22 @@ async def test_hades_endpoints():
             assert isinstance(audit, list)
             assert len(audit) > 0
             assert audit[0]["v"] == "v11"
+
+            # Test PATCH /admin/audit/v11
+            patch_payload = {
+                "status": "promoted",
+                "d3": 0.5,
+                "d7": 0.8,
+                "d14": 1.2,
+                "users": 42000
+            }
+            res = await client.patch(f"{base_path}/admin/audit/v11", json=patch_payload, headers=headers)
+            assert res.status_code == 200
+            updated_audit = res.json()
+            assert updated_audit["v"] == "v11"
+            assert updated_audit["status"] == "promoted"
+            assert updated_audit["d3"] == 0.5
+            assert updated_audit["users"] == 42000
     finally:
         app.dependency_overrides.clear()
+

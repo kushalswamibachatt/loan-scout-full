@@ -136,4 +136,13 @@ INSERT INTO cascade_feature_flags (flag_key, flag_value, notes) VALUES
     ('legacy_parity_cohort', '', 'cohort_id served via legacy PriorityResolver (CONTROL parity); empty = off')
 ON CONFLICT (flag_key) DO NOTHING;
 
+-- ── cascade_audit_log (initial HADES release version history) ─────────────────
+INSERT INTO cascade_audit_log (v, date, "by", change, before, lb, after, l1, d3, d7, d14, users, status) VALUES
+    ('v11', '2026-06-20', 'kushal', 'Add Ram Fincorp floor below Gromo (non-onboarded)', 24.10, 28.50, 24.50, 28.90, 0.20, 0.30, 0.40, 39000, 'promoted'),
+    ('v10', '2026-06-08', 'ayushi', 'Prefr L1 restricted to PQ1 (PAPQ) only', 24.80, 27.50, 24.50, 27.20, -0.10, -0.20, -0.30, 112000, 'rolled back'),
+    ('v9',  '2026-05-27', 'ayushi', 'CreditSea:PaisaBoxx overlap split 70/30', 23.90, 21.80, 24.10, 22.00, 0.10, 0.20, 0.20, 108000, 'promoted'),
+    ('v8',  '2026-05-12', 'raghav', 'MoneyView:Kissht onboarded split 50/50 -> 70/30', 24.00, 30.60, 24.90, 31.50, 0.50, 0.80, 0.90, 132000, 'promoted')
+ON CONFLICT (v) DO NOTHING;
+
 COMMIT;
+

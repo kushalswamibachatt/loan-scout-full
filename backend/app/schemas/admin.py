@@ -245,9 +245,20 @@ class AuditRowOut(BaseModel):
     status: str                         # measuring | promoted | rolled back
 
 
+class AuditRowUpdateRequest(BaseModel):
+    status: Optional[str] = None       # measuring | promoted | rolled back
+    after: Optional[float] = None
+    l1: Optional[float] = None
+    d3: Optional[float] = None
+    d7: Optional[float] = None
+    d14: Optional[float] = None
+    users: Optional[int] = None
+
+
 class CascadeConfigOut(BaseModel):
     version: int = 12
     total_users: int = 10000
     cohorts: list[dict] = []
     switches: list[SwitchItem] = []
+
 

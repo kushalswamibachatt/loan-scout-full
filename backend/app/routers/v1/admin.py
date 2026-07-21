@@ -32,6 +32,7 @@ from app.dependencies import (
 from app.repositories.job_repository import JobRepository
 from app.schemas.admin import (
     AuditRowOut,
+    AuditRowUpdateRequest,
     BuildRequest,
     BuildResponse,
     CascadeConfigOut,
@@ -693,12 +694,23 @@ async def config_apply(
                                     cid, lvl_no, c_idx + 1, partner, lender, attr, prop, c_weight, json.dumps(gate_spec),
                                 )
 
-                new_v = len(_HADES_AUDIT) + 9
-                _HADES_AUDIT.insert(0, {
-                    "v": f"v{new_v}",
-                    "date": "Today",
+                new_v_str = f"v{len(_HADES_AUDIT) + 9}"
+                today_str = datetime.now().strftime("%Y-%m-%d")
+                change_str = body.change or "Cohort configuration updated"
+
+                try:
+                    latest_row = await conn.fetchrow("SELECT v FROM cascade_audit_log ORDER BY id DESC LIMIT 1")
+                    if latest_row and latest_row["v"]:
+                        v_num = int(str(latest_row["v"]).lower().lstrip("v"))
+                        new_v_str = f"v{v_num + 1}"
+                except Exception:
+                    pass
+
+                new_audit_item = {
+                    "v": new_v_str,
+                    "date": today_str,
                     "by": "you",
-                    "change": body.change or "Cohort configuration updated",
+                    "change": change_str,
                     "before": 24.5,
                     "lb": 28.0,
                     "after": None,
@@ -708,7 +720,30 @@ async def config_apply(
                     "d14": None,
                     "users": None,
                     "status": "measuring",
-                })
+                }
+                _HADES_AUDIT.insert(0, new_audit_item)
+
+                try:
+                    await conn.execute(
+                        """
+                        INSERT INTO cascade_audit_log (v, date, "by", change, before, lb, status)
+                        VALUES ($1, $2, $3, $4, $5, $6, $7)
+                        ON CONFLICT (v) DO UPDATE SET
+                            date = EXCLUDED.date,
+                            "by" = EXCLUDED."by",
+                            change = EXCLUDED.change,
+                            updated_at = NOW()
+                        """,
+                        new_audit_item["v"],
+                        new_audit_item["date"],
+                        new_audit_item["by"],
+                        new_audit_item["change"],
+                        new_audit_item["before"],
+                        new_audit_item["lb"],
+                        new_audit_item["status"],
+                    )
+                except Exception as ex:
+                    logger.warning("Could not persist cascade_audit_log: %s", ex)
 
         return ConfigApplyResponse(applied=len(body.cohorts), ok=True, warnings=[])
 
@@ -999,6 +1034,74 @@ async def update_switches(
 
 @router.get("/audit", response_model=list[AuditRowOut])
 async def get_audit_history(_: None = Depends(verify_api_key)):
-    """GET config release version history and approval metrics."""
+    """GET config release version history and approval metrics from PostgreSQL DB or in-memory fallback."""
+    try:
+        async with acquire_connection(purpose="admin.get_audit_history") as conn:
+            rows = await conn.fetch(
+                """
+                SELECT v, date, "by", change,
+                       before::float, lb::float, after::float, l1::float,
+                       d3::float, d7::float, d14::float, users, status
+                FROM cascade_audit_log
+                ORDER BY id DESC
+                """
+            )
+            if rows:
+                db_audit = [AuditRowOut(**dict(r)) for r in rows]
+                global _HADES_AUDIT
+                _HADES_AUDIT = [r.model_dump() for r in db_audit]
+                return db_audit
+    except Exception:
+        pass
     return [AuditRowOut(**row) for row in _HADES_AUDIT]
+
+
+@router.patch("/audit/{version}", response_model=AuditRowOut)
+async def update_audit_version(
+    version: str,
+    body: AuditRowUpdateRequest,
+    _: None = Depends(verify_api_key),
+):
+    """Update measurement status, impact deltas, or sample size for a specific audit version."""
+    update_data = body.model_dump(exclude_unset=True)
+    if not update_data:
+        raise HTTPException(status_code=400, detail="No fields provided for update")
+
+    # Update in-memory fallback
+    matched = None
+    for row in _HADES_AUDIT:
+        if str(row.get("v", "")).lower() == version.lower():
+            row.update(update_data)
+            matched = row
+            break
+
+    # Update PostgreSQL database table
+    try:
+        set_clauses = []
+        params = [version]
+        for key, val in update_data.items():
+            params.append(val)
+            set_clauses.append(f'"{key}" = ${len(params)}')
+
+        set_sql = ", ".join(set_clauses)
+        sql = f"""
+            UPDATE cascade_audit_log
+            SET {set_sql}, updated_at = NOW()
+            WHERE LOWER(v) = LOWER($1)
+            RETURNING v, date, "by", change,
+                      before::float, lb::float, after::float, l1::float,
+                      d3::float, d7::float, d14::float, users, status
+        """
+        async with acquire_connection(purpose="admin.update_audit_version") as conn:
+            row = await conn.fetchrow(sql, *params)
+            if row:
+                return AuditRowOut(**dict(row))
+    except Exception:
+        pass
+
+    if matched:
+        return AuditRowOut(**matched)
+
+    raise HTTPException(status_code=404, detail=f"Audit version '{version}' not found")
+
 
